@@ -1,0 +1,11 @@
+step,what,why
+1. Quality check,"isna() and duplicated(): 0 missing cells, 0 duplicate rows, 1 duplicate url","Nothing to impute for most columns; the one repeated URL is kept (11,430 rows, no measurable effect)"
+2. Fix WHOIS sentinel codes,domain_age / domain_registration_length: negative codes -> NaN + *_missing flag,"-1/-2/-12 are 'lookup failed' codes, not real ages; treating them as numbers would badly mislead a model"
+3. Drop zero-variance columns,"nb_or, ratio_nullHyperlinks, ratio_intRedirection, ratio_intErrors, submit_email, sfh",Every row has the same value; no information for a model
+"4. Extract tld from url, then drop the raw text",tld = public-suffix TLD of the url (343 unique values),"The dataset's own columns never captured the TLD's identity, only a 0/1 'unusual TLD' flag; url itself is free text"
+5. Encoding comparison for tld,"one-hot, ordinal, count frequency, mean encoding, WoE, all vs. a no-TLD baseline (5-fold CV)",Every encoding beats dropping tld; count frequency ties the best score (WoE) without the target-leakage risk or one-hot's extra columns
+6. Final tld encoding,"Count frequency (FrequencyEncoder, fit on training fold only)",Chosen in Step 5; the only categorical column in this dataset
+7. Outliers,Kept (informative); log1p transform added for 8 skewed columns (LOG_FEATURES),Large values are real signals of suspicious pages; log1p keeps ranking while taming the scale
+8. Split,"80% train / 20% validation, stratify=y",Guarantees the exact same phishing share in both parts
+9. Scaling comparison,Min-Max vs Standardization vs Robust on KNN / Logistic Regression / Random Forest (fit on training only),Standardization is best for the distance-based model (KNN) once skew is already handled by log1p; trees are indifferent
+10. Final scaler,StandardScaler on all numeric features + the tld frequency count (median-impute first for domain_age / domain_registration_length),"Chosen in Step 9 - best KNN score on our own data, now that log1p already tamed the skew"

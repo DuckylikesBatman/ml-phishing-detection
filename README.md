@@ -1,0 +1,116 @@
+# Phishing URL Detection — CSC365 Programming Workshop II
+
+A machine learning project built with the same methodology taught in the course (data
+exploration → visualization → preprocessing → regression → classification), applied to the
+**"Web page phishing detection"** dataset (Hannousse & Yahiouche, Mendeley Data, 2021):
+11,430 URLs, 87 pre-extracted features, balanced 50/50 between `legitimate` and `phishing`, plus
+one more feature engineered from the raw URL ourselves (the TLD, see below).
+
+## How this maps to the syllabus milestones
+
+| Week | Milestone | Notebook |
+|---|---|---|
+| 4 | Find a dataset, identify an ML application | `dataset_phishing.csv` — binary classification + a regression target (`page_rank`) |
+| 6 | Apply preprocessing; visualize key patterns | [`01_eda_and_visualization.ipynb`](notebooks/01_eda_and_visualization.ipynb), [`02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb) |
+| 8 | Machine learning — Regression | [`03_regression_pagerank.ipynb`](notebooks/03_regression_pagerank.ipynb) |
+| 10–11 | Machine learning — Classification, compare models after cross-validation | [`04_classification_phishing.ipynb`](notebooks/04_classification_phishing.ipynb) |
+| 13 | Django interface (optional next step) | not built yet — see "Possible next step" below |
+
+## Project layout
+
+```
+data/raw/dataset_phishing.csv     the original dataset
+src/preprocess.py                 shared cleaning / feature / pipeline code, imported by every notebook
+notebooks/
+  01_eda_and_visualization.ipynb  data quality, class balance, correlations, seaborn charts
+  02_preprocessing.ipynb          sentinel cleanup, zero-variance drop, log features, scaler comparison, split
+  03_regression_pagerank.ipynb    predict Google PageRank (0-10) from URL/page/traffic structure
+  04_classification_phishing.ipynb  phishing vs. legitimate classifier, 5-fold CV, test evaluation
+results/                          every chart (results/eda/) and comparison table the notebooks produce
+models/                           saved model bundles (joblib): phishing_model.joblib, page_rank_model.joblib
+```
+
+Run the notebooks in order (01 → 02 → 03 → 04); each one only needs `data/raw/dataset_phishing.csv`
+and `src/preprocess.py` — 02/03/04 don't depend on saved output from a previous notebook, they just
+repeat the same cleaning steps via `src/preprocess.py` for consistency.
+
+## Key decisions and findings
+
+- **No row reduction needed.** Unlike a raw transactions log, this dataset is already a manageable
+  11,430 rows — the "reduce to fit on a laptop" step from the earlier fraud-detection project doesn't apply here.
+- **One real categorical column, extracted ourselves: the TLD.** The dataset's own 87 columns are
+  already numeric, but none of them keep the URL's actual top-level domain (`.com`, `.ru`, `.edu`, ...)
+  — only a 0/1 "unusual TLD" flag. We extracted it (343 unique values) and compared one-hot, ordinal,
+  count-frequency, mean-encoding and Weight-of-Evidence by 5-fold CV (notebook 02, Step 5). Every
+  encoding beat dropping the column; **count frequency** tied the best score (with WoE) without WoE's
+  target-leakage risk or one-hot's 45+ extra columns, so it's the one used in the final pipeline
+  (`FrequencyEncoder` in `src/preprocess.py`).
+- **Two WHOIS columns use negative sentinel codes for "missing"** (`domain_age`, `domain_registration_length`,
+  about 16% and 0.4% of rows). Cleaned with the missing-indicator method from class: sentinel → `NaN` +
+  a `*_missing` flag, then median-imputed inside the model pipeline (fit on training folds only).
+- **Six zero-variance columns** (`nb_or`, `ratio_nullHyperlinks`, `ratio_intRedirection`, `ratio_intErrors`,
+  `submit_email`, `sfh`) are dropped — every row has the same value, so they carry no information.
+- **Scaler comparison on our own data picked `StandardScaler`**, not `RobustScaler` — a different
+  answer than the earlier fraud project, because the heaviest skew here is already tamed by a `log1p`
+  transform on 8 count/length features before scaling is even compared (notebook 02, Step 9).
+- **The dataset is perfectly balanced (50/50)**, so plain accuracy is meaningful here, unlike a real-world
+  fraud stream — no class weighting or custom alert threshold is needed.
+
+## Results
+
+**Classification (notebook 04)** — 5-fold cross-validation, then one held-out test set (2,286 URLs):
+
+| Model | CV F1 | Test Accuracy | Test Precision | Test Recall | Test F1 | Test ROC-AUC |
+|---|---|---|---|---|---|---|
+| **Random Forest** | **0.967** | **0.962** | 0.958 | 0.968 | **0.963** | **0.994** |
+| Logistic Regression | 0.951 | 0.939 | 0.936 | 0.942 | 0.939 | 0.984 |
+| KNN (k=5) | 0.940 | 0.948 | 0.965 | 0.931 | 0.948 | 0.979 |
+| Decision Tree | 0.938 | 0.944 | 0.946 | 0.941 | 0.944 | 0.939 |
+
+Random Forest wins on every metric and catches 1,106 of 1,143 phishing URLs in the test set with only
+49 false alarms. The top features (`google_index`, `page_rank`, `nb_hyperlinks`, `web_traffic`, `nb_www`,
+`domain_age`) match the correlations found in notebook 01 almost exactly — the model learned the same
+signals a human analyst would look for. Adding `tld` moved the needle only slightly in the full model
+(CV F1 0.9666 → 0.9669) since the strongest signals (`google_index`, `page_rank`) already dominate, but
+it's a clear, independently-useful signal on its own (see notebook 02, Step 5).
+
+**Robustness check (notebook 04, Section 11).** `google_index`, `page_rank` and `web_traffic` all need
+an *established* web history before they mean anything — a phishing URL minutes after registration
+won't have any of that, which is exactly the case a real detector most needs to catch. Retraining the
+same Random Forest with those three columns removed (keeping `domain_age`, which WHOIS returns
+instantly even for a brand-new domain) costs far less than expected: test accuracy only drops from
+96.2% to 95.6% (F1 0.963 → 0.956, ROC-AUC 0.994 → 0.989). With the reputation columns gone, the model
+leans on `log_nb_hyperlinks`, `domain_age`, `nb_www`, `ratio_extHyperlinks` and `phish_hints` — genuine
+page-content and URL-structure signals. So the model isn't mostly a "how old and popular is this site"
+shortcut; it holds up close to its original strength on signals available the moment a URL is seen.
+
+**Feature selection (notebook 04, Section 12).** The full model uses all 84 engineered features, but
+the importance ranking is heavily concentrated: the top 20 account for ~80% of the model's total
+decision weight, and 27 of the 84 contribute almost nothing (importance under 0.001). Retraining on
+just those top 20 columns costs only 0.5 points of test accuracy (96.2% → 95.8%) and 0.5 points of F1
+(96.3% → 95.8%). For a URL-scoring service, computing 20 features instead of 84 is a meaningfully
+simpler, faster pipeline for almost the same accuracy.
+
+**Regression (notebook 03)** — predicting a site's **Google PageRank (0–10)** from its URL/page/traffic
+structure, for when a live PageRank lookup isn't available. We tested four candidate targets first
+(notebook 03, Section 1) rather than assuming: `page_rank` (R² 0.89) was clearly more predictable than
+`domain_age` (R² 0.72, our first attempt), `log(web_traffic)` (R² 0.54) or `domain_registration_length`
+(R² 0.43) — `page_rank` is itself computed by Google from signals like site age and traffic that this
+dataset already captures, which is exactly why it's so learnable from the rest of the columns.
+
+| Model | CV R² | CV RMSE (points) | CV MAE (points) |
+|---|---|---|---|
+| **Random Forest Regressor** | **0.885** | **0.860** | **0.568** |
+| Linear Regression | 0.681 | 1.432 | 1.117 |
+
+Test R² 0.89, median absolute error ≈ 0.32 points on the 0–10 scale, and 80.3% of predictions land
+within 1 point of the real value — driven mostly by `domain_age` and `log_web_traffic`. Notably,
+`domain_age` is the top feature for predicting `page_rank`, while `page_rank` was the top feature in our
+first attempt at predicting `domain_age` — the two columns share most of the same underlying "how
+established is this site" signal, which is also why both are such strong phishing clues in notebook 04.
+
+## Possible next step
+
+The syllabus's week-13 milestone is a small Django interface that loads `models/phishing_model.joblib`
+and `models/page_rank_model.joblib` and lets a user paste a URL's feature values (or, with more work,
+compute them live from a pasted URL) to get a prediction — not built yet, happy to add it if useful.
