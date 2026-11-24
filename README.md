@@ -144,6 +144,14 @@ version of the full model couldn't get real values for those three columns even 
   and the prediction falls back to whatever signals *are* available (URL structure, and DNS/WHOIS when
   they succeed) — the same missing-value handling (`*_missing` flags, median imputation) the training
   pipeline already uses for WHOIS failures in the real dataset.
+- Pasting a bare domain (`google.com`, no `www.`, no scheme) versus its canonical form
+  (`https://www.google.com`) used to score noticeably differently, since the dataset's own URLs are
+  mostly already canonical. Fixed: if the only redirect is a same-domain normalization (apex → www,
+  http → https), lexical features are computed from the final landing URL instead of the literal input.
+  A redirect to a genuinely *different* domain still keeps the original URL's lexical features (that's
+  the deceptive thing being evaluated) but judges all HTML-content checks and WHOIS/DNS against the
+  domain that actually served the content — otherwise a shortener link hiding a freshly-registered
+  phishing domain would get WHOIS'd on the shortener instead of the real destination.
 - The app makes a server-side HTTP request to whatever URL is pasted in, so `src/live_features.py`
   guards against SSRF (refuses hostnames that resolve to private/loopback/link-local addresses, including
   after redirects) and caps how much of the response body it reads (2 MB).
