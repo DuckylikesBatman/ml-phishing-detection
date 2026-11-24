@@ -167,6 +167,14 @@ version of the full model couldn't get real values for those three columns even 
 - The app makes a server-side HTTP request to whatever URL is pasted in, so `src/live_features.py`
   guards against SSRF (refuses hostnames that resolve to private/loopback/link-local addresses, including
   after redirects) and caps how much of the response body it reads (2 MB).
+- **A non-2xx response (429 rate-limited, 403 blocked, 404, ...) is treated the same as a failed fetch.**
+  Many sites — especially app routes like `/dashboard` rather than a marketing homepage — sit behind
+  bot-detection (Vercel, Cloudflare, ...) that returns a short interstitial page instead of real content.
+  Scoring that interstitial as if it were the site (it often has just one link, pointing at the security
+  vendor's own domain, which reads as 100% external hyperlinks) is actively misleading, so its body is
+  discarded and the "couldn't fetch the page itself" caveat is shown instead — the same honest fallback
+  already used for timeouts/offline sites, rather than a silent, confusing score swing based on a page
+  the detector never actually saw.
 - This is a class-project demo, not a production security tool — don't point it at anything you
   wouldn't otherwise visit, and don't treat its verdict as authoritative.
 
