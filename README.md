@@ -218,4 +218,22 @@ headline verdict changes. This is standard real-world anti-phishing practice (br
 tools maintain similar allowlists for top-global-traffic sites), not a machine-learning technique, and
 it's documented here as exactly that: a plain rule layered on top of an honest model, not a fix to the model.
 
-Tests: `python3 manage.py test detector` (6 tests, all mocked — no network calls).
+**Raw IPs get the same treatment, generalized via reverse DNS instead of a fixed list.** `ip` (hostname is
+a raw IP, not a domain) is a genuinely strong signal in the training data — 88.2% of raw-IP URLs there are
+phishing, vs. 43.2% for domain-name URLs, since attackers use bare IPs for free/anonymous hosting. So this
+isn't a case like "old domain" where the rule gets rejected; the model should stay suspicious of IPs in
+general. But Google's/Cloudflare's/GitHub's own IPs are never going to be a phishing page either way, and
+hand-listing every IP a handful of trusted organizations happen to own doesn't scale. Instead,
+`src/live_features.py` reverse-resolves a raw IP (PTR) and forward-confirms the result actually points
+back to the same IP (FCrDNS — the same check mail servers use to validate a sending IP), then checks if
+*that* confirmed hostname's registered domain is already on the allowlist. Deliberately not "any IP with a
+valid PTR is fine": a phishing site on a rented VPS gets a PTR for the *hosting provider*
+(`ec2-...-amazonaws.com`), and trusting that would make rented infrastructure look more legitimate than
+today's default — confirmed this isn't a regression by checking that `stackoverflow.com`'s IP (legitimate,
+but not on the allowlist) correctly returns no match. Proof case: `140.82.112.3`, a GitHub edge IP never
+hardcoded anywhere, correctly resolves to `github.com` via this mechanism and gets allowlisted — verified
+end-to-end through the running server. One known gap: `8.8.8.8` doesn't newly match through this path,
+because `dns.google` uses Google's own `.google` TLD, so its registered domain is `dns.google`, not
+`google.com`; it's still covered by the direct hardcoded entry either way.
+
+Tests: `python3 manage.py test detector` (7 tests, all mocked — no network calls).
