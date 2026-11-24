@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Paste a URL and get a live phishing/legitimate prediction, with every feature computed on the spot.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%94%8D%3C/text%3E%3C/svg%3E">
 <title>Phishing URL Detector</title>
 <style>
   :root {
@@ -29,6 +31,11 @@
     color: white; font-size: 1rem; cursor: pointer; font-weight: 600;
   }
   button:hover { opacity: 0.9; }
+  button:disabled { opacity: 0.6; cursor: wait; }
+  @media (max-width: 480px) {
+    form { flex-direction: column; }
+    button { width: 100%; }
+  }
   .errorlist { color: var(--bad); font-size: 0.85rem; margin: -16px 0 16px; }
   .card {
     border: 1px solid var(--border); background: var(--panel); border-radius: 12px;
@@ -142,5 +149,12 @@
     that the model itself was fixed for that case.
   </p>
 </main>
+<script>
+  document.querySelector("form").addEventListener("submit", function () {
+    var btn = this.querySelector("button");
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+  });
+</script>
 </body>
 </html>

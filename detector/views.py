@@ -1,3 +1,4 @@
+import math
 import sys
 from pathlib import Path
 
@@ -18,6 +19,8 @@ _CACHE = {}
 
 
 def _display_value(value):
+    if isinstance(value, float) and math.isnan(value):
+        return "missing (WHOIS/RDAP failed)"
     return round(value, 3) if isinstance(value, float) else value
 
 

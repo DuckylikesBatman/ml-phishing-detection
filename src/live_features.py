@@ -305,7 +305,7 @@ def _whois_lookup(domain: str):
     long-registered domains; a disposable, soon-to-expire domain is the actual red flag
     this feature is meant to catch)."""
     try:
-        w = whois_lib.whois(domain)
+        w = whois_lib.whois(domain, timeout=REQUEST_TIMEOUT)
         creation, expiration = w.creation_date, w.expiration_date
         if isinstance(creation, list):
             creation = creation[0]
