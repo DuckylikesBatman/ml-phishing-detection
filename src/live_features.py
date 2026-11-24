@@ -227,7 +227,13 @@ def _fetch(url: str):
 
 
 def _whois_lookup(domain: str):
-    """Return (domain_age_days, registration_length_days, found) via WHOIS; None/False on failure."""
+    """Return (domain_age_days, registration_length_days, found) via WHOIS; None/False on failure.
+
+    registration_length is days remaining UNTIL expiration (from now), not the domain's
+    total lifetime from creation to expiration -- confirmed against the dataset's own
+    column (mean ~492 days, far too short to be "creation to expiration" for most
+    long-registered domains; a disposable, soon-to-expire domain is the actual red flag
+    this feature is meant to catch)."""
     try:
         w = whois_lib.whois(domain)
         creation, expiration = w.creation_date, w.expiration_date
@@ -241,8 +247,9 @@ def _whois_lookup(domain: str):
             creation = creation.replace(tzinfo=None)
         if expiration is not None and expiration.tzinfo is not None:
             expiration = expiration.replace(tzinfo=None)
-        age_days = (datetime.now() - creation).days
-        reg_len_days = (expiration - creation).days if expiration else None
+        now = datetime.now()
+        age_days = (now - creation).days
+        reg_len_days = (expiration - now).days if expiration else None
         return age_days, reg_len_days, True
     except Exception:
         return None, None, False
@@ -383,8 +390,8 @@ def extract_live_row(original_url: str) -> dict:
             for h in hrefs
             if _is_internal(h, content_hostname, content_registered_domain)
         )
-        row["ratio_intHyperlinks"] = 100 * internal / nb_links
-        row["ratio_extHyperlinks"] = 100 * (nb_links - internal) / nb_links
+        row["ratio_intHyperlinks"] = internal / nb_links  # 0-1 fraction, confirmed against the raw CSV (min=0, max=1)
+        row["ratio_extHyperlinks"] = (nb_links - internal) / nb_links
         unsafe = sum(
             1
             for h in hrefs
