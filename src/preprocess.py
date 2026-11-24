@@ -10,6 +10,7 @@ Dataset: "Phishing URL dataset" (Hannousse & Yahiouche, Mendeley Data, 2021).
 third-party services (WHOIS, Google index, PageRank), balanced 50/50 between the two
 classes (`status`: "phishing" / "legitimate").
 """
+
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +30,7 @@ RESULTS_DIR = ROOT / "results"
 EDA_DIR = RESULTS_DIR / "eda"
 MODELS_DIR = ROOT / "models"
 
-TARGET = "status"                 # "phishing" / "legitimate" in the raw file
+TARGET = "status"  # "phishing" / "legitimate" in the raw file
 URL_COL = "url"
 PHISHING_LABEL = "phishing"
 
@@ -39,8 +40,12 @@ PHISHING_LABEL = "phishing"
 # Found in notebook 01: every row has the exact same value, so these columns
 # carry zero information for any model (a basic feature-selection step).
 ZERO_VARIANCE_COLS = [
-    "nb_or", "ratio_nullHyperlinks", "ratio_intRedirection",
-    "ratio_intErrors", "submit_email", "sfh",
+    "nb_or",
+    "ratio_nullHyperlinks",
+    "ratio_intRedirection",
+    "ratio_intErrors",
+    "submit_email",
+    "sfh",
 ]
 
 # The raw URL string itself is free text, not a number a model can use directly.
@@ -59,8 +64,14 @@ SENTINEL_COLS = ["domain_age", "domain_registration_length"]
 # correlation / scaling comparisons, the same reasoning used for `city_pop` in the
 # earlier fraud-detection project.
 LOG_FEATURES = [
-    "length_url", "length_hostname", "nb_hyperlinks", "web_traffic",
-    "longest_words_raw", "longest_word_path", "avg_word_path", "char_repeat",
+    "length_url",
+    "length_hostname",
+    "nb_hyperlinks",
+    "web_traffic",
+    "longest_words_raw",
+    "longest_word_path",
+    "avg_word_path",
+    "char_repeat",
 ]
 
 # The one genuine multi-valued category hiding in this dataset: the URL's top-level
@@ -91,7 +102,8 @@ def clean_sentinels(df: pd.DataFrame) -> pd.DataFrame:
 
 def extract_tld(url: str) -> str:
     """The public-suffix TLD of a URL ('com', 'co.uk', 'edu', ...), 'none' when the
-    hostname has no valid registrable suffix (itself a suspicious sign, see notebook 02)."""
+    hostname has no valid registrable suffix (itself a suspicious sign, see notebook 02).
+    """
     return tldextract.extract(url).suffix or "none"
 
 
@@ -166,21 +178,29 @@ def build_preprocessor(features: list) -> ColumnTransformer:
     beat the other two scalers for the one scale-sensitive model tested (KNN)."""
     sentinel_features = [c for c in SENTINEL_COLS if c in features]
     tld_features = [c for c in [TLD_COL] if c in features]
-    other_features = [c for c in features if c not in sentinel_features and c not in tld_features]
+    other_features = [
+        c for c in features if c not in sentinel_features and c not in tld_features
+    ]
 
-    sentinel_pipe = Pipeline([
-        ("impute", SimpleImputer(strategy="median")),
-        ("scale", StandardScaler()),
-    ])
-    tld_pipe = Pipeline([
-        ("freq", FrequencyEncoder()),
-        ("scale", StandardScaler()),
-    ])
-    return ColumnTransformer([
-        ("sentinel", sentinel_pipe, sentinel_features),
-        ("tld", tld_pipe, tld_features),
-        ("scale", StandardScaler(), other_features),
-    ])
+    sentinel_pipe = Pipeline(
+        [
+            ("impute", SimpleImputer(strategy="median")),
+            ("scale", StandardScaler()),
+        ]
+    )
+    tld_pipe = Pipeline(
+        [
+            ("freq", FrequencyEncoder()),
+            ("scale", StandardScaler()),
+        ]
+    )
+    return ColumnTransformer(
+        [
+            ("sentinel", sentinel_pipe, sentinel_features),
+            ("tld", tld_pipe, tld_features),
+            ("scale", StandardScaler(), other_features),
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------

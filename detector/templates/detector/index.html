@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phishing URL Detector</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #161d2e; --border: #2a3450; --text: #e7ebf5;
+    --muted: #9aa5c0; --accent: #4f8cff; --bad: #e5484d; --good: #2fb97d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    display: flex; justify-content: center; padding: 48px 16px;
+  }
+  main { width: 100%; max-width: 640px; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  p.subtitle { color: var(--muted); margin: 0 0 28px; font-size: 0.92rem; }
+  form { display: flex; gap: 8px; margin-bottom: 24px; }
+  input[type=text] {
+    flex: 1; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--text); font-size: 1rem;
+  }
+  input[type=text]:focus { outline: 2px solid var(--accent); }
+  button {
+    padding: 12px 20px; border-radius: 8px; border: none; background: var(--accent);
+    color: white; font-size: 1rem; cursor: pointer; font-weight: 600;
+  }
+  button:hover { opacity: 0.9; }
+  .errorlist { color: var(--bad); font-size: 0.85rem; margin: -16px 0 16px; }
+  .card {
+    border: 1px solid var(--border); background: var(--panel); border-radius: 12px;
+    padding: 20px 24px; margin-bottom: 20px;
+  }
+  .verdict-row { display: flex; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+  .verdict { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
+  .verdict.phishing { color: var(--bad); }
+  .verdict.legitimate { color: var(--good); }
+  .prob { color: var(--muted); font-size: 0.95rem; }
+  .checked-url { font-size: 0.85rem; color: var(--muted); word-break: break-all; margin-bottom: 16px; }
+  .bar-track { height: 8px; border-radius: 4px; background: #232c42; overflow: hidden; margin-bottom: 18px; }
+  .bar-fill { height: 100%; border-radius: 4px; }
+  .bar-fill.phishing { background: var(--bad); }
+  .bar-fill.legitimate { background: var(--good); }
+  .caveats { font-size: 0.82rem; color: var(--muted); margin: 0 0 16px; padding-left: 18px; }
+  .caveats li { margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  .note {
+    font-size: 0.8rem; color: var(--muted); border-top: 1px solid var(--border);
+    margin-top: 28px; padding-top: 16px; line-height: 1.5;
+  }
+  code { background: #0a0e18; padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Phishing URL Detector</h1>
+  <p class="subtitle">
+    Paste a URL. Features are extracted live (URL structure, a live page fetch, DNS, WHOIS) and
+    scored by the Random Forest from <code>notebooks/04_classification_phishing.ipynb</code>,
+    Section 11 &mdash; the version retrained without <code>google_index</code> / <code>page_rank</code> /
+    <code>web_traffic</code>, since those can't be queried live anymore anyway.
+  </p>
+
+  <form method="post">
+    {% csrf_token %}
+    {{ form.url }}
+    <button type="submit">Check</button>
+  </form>
+  {% if form.url.errors %}<div class="errorlist">{{ form.url.errors }}</div>{% endif %}
+
+  {% if result %}
+  <div class="card">
+    <div class="verdict-row">
+      <span class="verdict {{ result.verdict }}">{{ result.verdict }}</span>
+      <span class="prob">{{ result.probability }}% probability of phishing</span>
+    </div>
+    <div class="checked-url">{{ result.url }}</div>
+    <div class="bar-track">
+      <div class="bar-fill {{ result.verdict }}" style="width: {{ result.probability }}%;"></div>
+    </div>
+
+    <ul class="caveats">
+      {% if not result.page_fetched %}
+        <li>Couldn't fetch the page itself (blocked, offline, or timed out) &mdash; this score leans
+        on URL structure and WHOIS/DNS only.</li>
+      {% endif %}
+      {% if not result.whois_found %}
+        <li>No WHOIS record found or lookup failed &mdash; domain age/registration length are
+        unavailable for this one (handled the same way the training data's own WHOIS failures are).</li>
+      {% endif %}
+    </ul>
+
+    <table>
+      <thead><tr><th>Top contributing feature</th><th>Value for this URL</th></tr></thead>
+      <tbody>
+        {% for name, value in result.top_features %}
+        <tr><td>{{ name }}</td><td>{{ value }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <p class="note">
+    Demo built on the Hannousse &amp; Yahiouche phishing dataset (11,430 URLs, Mendeley Data, 2021).
+    Several structural features (e.g. <code>statistical_report</code>, <code>ratio_extErrors</code>)
+    are best-effort approximations reverse-engineered from the dataset's columns, not the original
+    paper's crawler &mdash; see <code>src/live_features.py</code> for exactly what's approximated.
+    Treat this as a class project demo, not a production security tool.
+  </p>
+</main>
+</body>
+</html>

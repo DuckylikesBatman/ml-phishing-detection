@@ -1,0 +1,45 @@
+from unittest.mock import patch
+
+from django.test import TestCase
+
+from src.preprocess import load_raw
+
+
+class IndexViewTests(TestCase):
+    def test_get_shows_the_form(self):
+        resp = self.client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Check")
+
+    def test_empty_url_is_rejected(self):
+        resp = self.client.post("/", {"url": ""})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "This field is required")
+
+    @patch("detector.views.extract_live_row")
+    def test_valid_url_renders_a_verdict(self, mock_extract):
+        # Reuse a real row from the dataset so add_features()/the pipeline sees a
+        # value for every raw column it expects, without hitting the network,
+        # WHOIS, or DNS during the test.
+        sample = load_raw().iloc[0].to_dict()
+        sample["url"] = "https://example.com"
+        sample["_page_fetched"] = True
+        sample["_whois_found"] = True
+        mock_extract.return_value = sample
+
+        resp = self.client.post("/", {"url": "https://example.com"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "probability of phishing")
+        self.assertContains(resp, "Top contributing feature")
+
+    @patch("detector.views.extract_live_row")
+    def test_failed_fetch_shows_a_caveat(self, mock_extract):
+        sample = load_raw().iloc[0].to_dict()
+        sample["url"] = "https://example.com"
+        sample["_page_fetched"] = False
+        sample["_whois_found"] = False
+        mock_extract.return_value = sample
+
+        resp = self.client.post("/", {"url": "https://example.com"})
+        self.assertContains(resp, "fetch the page itself")
+        self.assertContains(resp, "No WHOIS record found")

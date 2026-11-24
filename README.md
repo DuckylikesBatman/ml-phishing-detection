@@ -14,20 +14,24 @@ one more feature engineered from the raw URL ourselves (the TLD, see below).
 | 6 | Apply preprocessing; visualize key patterns | [`01_eda_and_visualization.ipynb`](notebooks/01_eda_and_visualization.ipynb), [`02_preprocessing.ipynb`](notebooks/02_preprocessing.ipynb) |
 | 8 | Machine learning — Regression | [`03_regression_pagerank.ipynb`](notebooks/03_regression_pagerank.ipynb) |
 | 10–11 | Machine learning — Classification, compare models after cross-validation | [`04_classification_phishing.ipynb`](notebooks/04_classification_phishing.ipynb) |
-| 13 | Django interface (optional next step) | not built yet — see "Possible next step" below |
+| 13 | Django interface | [`webapp/`](webapp/) + [`detector/`](detector/) — paste a URL, get a live prediction |
 
 ## Project layout
 
 ```
 data/raw/dataset_phishing.csv     the original dataset
 src/preprocess.py                 shared cleaning / feature / pipeline code, imported by every notebook
+src/live_features.py              live feature extraction for the Django app (see below)
+src/train_no_reputation_model.py  saves notebook 04 Section 11's ablation model as its own artifact
 notebooks/
   01_eda_and_visualization.ipynb  data quality, class balance, correlations, seaborn charts
   02_preprocessing.ipynb          sentinel cleanup, zero-variance drop, log features, scaler comparison, split
   03_regression_pagerank.ipynb    predict Google PageRank (0-10) from URL/page/traffic structure
   04_classification_phishing.ipynb  phishing vs. legitimate classifier, 5-fold CV, test evaluation
 results/                          every chart (results/eda/) and comparison table the notebooks produce
-models/                           saved model bundles (joblib): phishing_model.joblib, page_rank_model.joblib
+models/                           saved model bundles (joblib): phishing_model.joblib, page_rank_model.joblib,
+                                   phishing_model_no_reputation.joblib (used by the Django app)
+webapp/, detector/, manage.py     the Django app (week-13 milestone) -- see "Django app" below
 ```
 
 Run the notebooks in order (01 → 02 → 03 → 04); each one only needs `data/raw/dataset_phishing.csv`
@@ -109,8 +113,41 @@ within 1 point of the real value — driven mostly by `domain_age` and `log_web_
 first attempt at predicting `domain_age` — the two columns share most of the same underlying "how
 established is this site" signal, which is also why both are such strong phishing clues in notebook 04.
 
-## Possible next step
+## Django app (week 13)
 
-The syllabus's week-13 milestone is a small Django interface that loads `models/phishing_model.joblib`
-and `models/page_rank_model.joblib` and lets a user paste a URL's feature values (or, with more work,
-compute them live from a pasted URL) to get a prediction — not built yet, happy to add it if useful.
+```
+pip install -r requirements.txt
+python3 manage.py migrate      # one-time: sets up the default admin/sessions sqlite db
+python3 manage.py runserver
+```
+Then open `http://127.0.0.1:8000/`, paste a URL, and submit.
+
+**How it works.** You paste a raw URL — not pre-computed feature values. `src/live_features.py`
+fetches the page and reconstructs, live, the ~81 raw columns the model needs: URL/hostname/path
+lexical counts, word-length stats, HTML structure (hyperlink ratios, forms, favicon, iframes, ...),
+a DNS lookup, and a WHOIS lookup for `domain_age` / `domain_registration_length`. The result is scored
+by **the notebook 04, Section 11 model** — Random Forest *without* `google_index`, `page_rank`, or
+`web_traffic` — trained once by `src/train_no_reputation_model.py` and saved to
+`models/phishing_model_no_reputation.joblib` (that ablation was only ever fit inline in the notebook
+before; this is the first time it's a standalone artifact). That choice isn't just the "no reputation"
+robustness story from Section 11 — it's also the only option *available* live: Google's PageRank API
+and the Alexa web-traffic-rank API the original dataset used are both long discontinued, so a live
+version of the full model couldn't get real values for those three columns even if it wanted them.
+
+**Known limitations, stated plainly:**
+- The feature extractor is a best-effort reimplementation from the dataset's column names and
+  observed value ranges, not the original paper's own crawler. A few columns are documented
+  approximations in `src/live_features.py` (`statistical_report` always 0 — no live PhishTank/StopBadware
+  lookup; `ratio_extErrors` always 0 — would need to HEAD-check every external link; `ratio_extRedirection`
+  approximated from the redirect chain rather than a true domain-by-domain breakdown).
+- If the page can't be fetched (offline, blocked, timed out) or WHOIS fails, the result page says so
+  and the prediction falls back to whatever signals *are* available (URL structure, and DNS/WHOIS when
+  they succeed) — the same missing-value handling (`*_missing` flags, median imputation) the training
+  pipeline already uses for WHOIS failures in the real dataset.
+- The app makes a server-side HTTP request to whatever URL is pasted in, so `src/live_features.py`
+  guards against SSRF (refuses hostnames that resolve to private/loopback/link-local addresses, including
+  after redirects) and caps how much of the response body it reads (2 MB).
+- This is a class-project demo, not a production security tool — don't point it at anything you
+  wouldn't otherwise visit, and don't treat its verdict as authoritative.
+
+Tests: `python3 manage.py test detector` (4 tests, all mocked — no network calls).
