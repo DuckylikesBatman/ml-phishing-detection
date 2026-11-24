@@ -170,4 +170,33 @@ version of the full model couldn't get real values for those three columns even 
 - This is a class-project demo, not a production security tool — don't point it at anything you
   wouldn't otherwise visit, and don't treat its verdict as authoritative.
 
-Tests: `python3 manage.py test detector` (4 tests, all mocked — no network calls).
+**Why `google.com` still needs an explicit allowlist, not a model fix.** After the two scale-bug fixes
+above, `google.com` still scored ~18–20%, not near 0%. Before accepting that or chasing it further, four
+things were actually tested against the real test set (not just this one URL):
+- **Probability calibration** (`CalibratedClassifierCV`): a real, global miscalibration does exist, but
+  the specific "sparse content" bucket `google.com` falls into is *already* well-calibrated conditionally
+  — calibrating wouldn't move its score.
+- **Model choice**: Logistic Regression alone scores `google.com` at 0.2% vs. Random Forest's 20.7% — but
+  across all 175 real "old domain + sparse content" true-legitimate test examples, LR's mean (20.5%) is
+  statistically the same as RF's (22.5%). LR just got lucky here: for a real university lecturer page in
+  that same group, LR scores it 96.6% (phishing!) vs. RF's already-imperfect 49.3%. Not a generalizable fix.
+- **A soft-voting RF+LR ensemble**: lands `google.com` at 10.4%, but costs 1.2 points of overall accuracy
+  and leaves the false-alarm rate on that 175-example group completely unchanged (15/175 either way) —
+  the improvement for this one URL is coincidence, not a systematic gain.
+- **An "old domain ⇒ trustworthy" rule**: directly contradicted by the dataset — **22.7% of domains 20+
+  years old in the training data are labeled phishing** (attackers commonly abuse hijacked or abandoned
+  old domains precisely because age looks trustworthy). This rule would be factually wrong, not just weak.
+
+No combination of retraining, recalibration, or model choice reproduces "obviously legitimate" the way a
+human recognizes `google.com` — the 81-feature set and the dataset's own label distribution don't contain
+that information, and manufacturing it would mean either overfitting to this one URL or writing a rule the
+data itself disproves. So `detector/allowlist.py` adds a short, explicit, clearly-labeled exception list
+of ~35 globally well-known domains (checked by exact registered domain via `tldextract`, so it also covers
+that domain's own subdomains, e.g. `accounts.google.com` — never a substring/brand match, so it can't be
+tricked by a look-alike) that bypasses the ML score. The result page always shows **both**: the allowlist
+badge and, for reference, what the ML model alone scored — the real number is never hidden, only the
+headline verdict changes. This is standard real-world anti-phishing practice (browsers and commercial
+tools maintain similar allowlists for top-global-traffic sites), not a machine-learning technique, and
+it's documented here as exactly that: a plain rule layered on top of an honest model, not a fix to the model.
+
+Tests: `python3 manage.py test detector` (6 tests, all mocked — no network calls).

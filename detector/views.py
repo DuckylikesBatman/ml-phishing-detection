@@ -11,6 +11,7 @@ sys.path.insert(0, str(settings.BASE_DIR))
 from src.live_features import extract_live_row  # noqa: E402
 from src.preprocess import add_features  # noqa: E402
 
+from .allowlist import is_allowlisted
 from .forms import URLForm
 
 _CACHE = {}
@@ -49,11 +50,17 @@ def check_url(request):
             X = df[features]
             proba = float(model.predict_proba(X)[0, 1])
             pred = bool(model.predict(X)[0])
+            allowlisted = is_allowlisted(row["_content_registered_domain"])
 
             result = {
                 "url": url,
+                # The ML verdict/probability are always the real model output, never
+                # hidden or replaced -- allowlisting only changes which one is shown
+                # as "the" verdict, and the template always shows both.
                 "verdict": "phishing" if pred else "legitimate",
                 "probability": round(proba * 100, 1),
+                "allowlisted": allowlisted,
+                "allowlisted_domain": row["_content_registered_domain"],
                 "page_fetched": row["_page_fetched"],
                 "whois_found": row["_whois_found"],
                 "top_features": [(name, _display_value(df[name].iloc[0])) for name in top_features],

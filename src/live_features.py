@@ -379,6 +379,7 @@ def extract_live_row(original_url: str) -> dict:
     content_hostname = (urlsplit(final_url).hostname or hostname).lower()
     content_registered_domain = content_ext.registered_domain or content_hostname
     content_domain_only = (content_ext.domain or "").lower()
+    row["_content_registered_domain"] = content_registered_domain
 
     anchors = soup.find_all("a")
     hrefs = [a.get("href", "") for a in anchors]
