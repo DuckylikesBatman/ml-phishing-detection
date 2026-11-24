@@ -152,6 +152,18 @@ version of the full model couldn't get real values for those three columns even 
   the deceptive thing being evaluated) but judges all HTML-content checks and WHOIS/DNS against the
   domain that actually served the content — otherwise a shortener link hiding a freshly-registered
   phishing domain would get WHOIS'd on the shortener instead of the real destination.
+- **No JavaScript execution.** The fetch is a plain HTTP GET, parsed as static HTML — the same thing
+  the original dataset's own crawler almost certainly did (running a headless browser for 11,430 URLs
+  is far more expensive than a GET). Most sites' content is still in the server-rendered HTML, but a
+  heavily client-rendered page (e.g. `google.com`'s homepage, which ships ~14 raw `<a>` tags and one
+  large inline script, with the rest of its UI built by JS at runtime) looks structurally sparse —
+  low `nb_hyperlinks`, `links_in_tags`, `safe_anchor` — the same shape a minimal phishing page has.
+  Checked directly against the model's own training-set legitimate distribution: `google.com` lands
+  around the 75th–80th percentile of "suspicious-looking" legitimate examples (18–20% vs. a ~5% median
+  for true legitimates in the test set) — elevated, but still a correct "legitimate" call, and every
+  one of its feature values sits inside the range real legitimate examples actually take. This is a
+  real property of the live extractor, not a scale bug (two of those *were* found and fixed: see the
+  git history for `ratio_intHyperlinks`/`ratio_extHyperlinks` and `domain_registration_length`).
 - The app makes a server-side HTTP request to whatever URL is pasted in, so `src/live_features.py`
   guards against SSRF (refuses hostnames that resolve to private/loopback/link-local addresses, including
   after redirects) and caps how much of the response body it reads (2 MB).
