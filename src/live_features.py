@@ -66,6 +66,39 @@ def _assert_safe_host(hostname: str) -> None:
             )
 
 
+def _ptr_verified_allowlist_domain(hostname: str):
+    """If `hostname` is a raw IP, reverse-resolve it (PTR) and forward-confirm the
+    result actually points back to that IP -- forward-confirmed reverse DNS (FCrDNS),
+    the same technique mail servers use to validate a sending IP, rather than trusting
+    an unconfirmed/stale PTR record. Returns the confirmed hostname's registered
+    domain ONLY if that domain is already on detector.allowlist's vetted list.
+
+    This is deliberately NOT "any IP with a valid PTR is fine": a phishing site on a
+    rented VPS gets a PTR for the *hosting provider* (e.g. ec2-...-amazonaws.com), and
+    trusting that would make rented infrastructure look more legitimate than today's
+    "raw IP = suspicious" default -- a real regression, not an improvement. Gating on
+    the allowlist means this only ever recognizes MORE of an org's own IPs (any
+    Google/Cloudflare/GitHub address, not just the handful hardcoded in
+    allowlist.py), never a new, unvetted organization."""
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        return None  # not an IP at all -- nothing to do, normal domain path applies
+
+    try:
+        ptr_hostname, _, _ = socket.gethostbyaddr(hostname)
+        forward_ips = {info[4][0] for info in socket.getaddrinfo(ptr_hostname, None)}
+        if hostname not in forward_ips:
+            return None  # PTR doesn't forward-confirm -- could be stale or spoofed
+        registered = tldextract.extract(ptr_hostname).top_domain_under_public_suffix
+    except (socket.herror, socket.gaierror, OSError):
+        return None
+
+    from detector.allowlist import is_allowlisted  # local import: src/ -> detector/ only for this one narrow check
+
+    return registered if registered and is_allowlisted(registered) else None
+
+
 SHORTENERS = {
     "bit.ly",
     "tinyurl.com",
@@ -459,6 +492,12 @@ def extract_live_row(original_url: str) -> dict:
     content_hostname = (urlsplit(final_url).hostname or hostname).lower()
     content_registered_domain = content_ext.top_domain_under_public_suffix or content_hostname
     content_domain_only = (content_ext.domain or "").lower()
+
+    ptr_domain = _ptr_verified_allowlist_domain(content_hostname)
+    if ptr_domain:
+        content_registered_domain = ptr_domain  # also makes WHOIS/DNS below target the real org, not a bare IP
+        content_domain_only = tldextract.extract(ptr_domain).domain.lower()
+        row["_ptr_verified_domain"] = ptr_domain
     row["_content_registered_domain"] = content_registered_domain
 
     anchors = soup.find_all("a")

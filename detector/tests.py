@@ -58,3 +58,12 @@ class IndexViewTests(TestCase):
         mock_extract.return_value = _sample_row(_content_registered_domain="some-random-site.com")
         resp = self.client.post("/", {"url": "https://some-random-site.com"})
         self.assertNotContains(resp, "bypasses the ML score")
+
+    @patch("detector.views.extract_live_row")
+    def test_ptr_verified_ip_shows_the_reverse_dns_explanation(self, mock_extract):
+        mock_extract.return_value = _sample_row(
+            _content_registered_domain="github.com", _ptr_verified_domain="github.com"
+        )
+        resp = self.client.post("/", {"url": "140.82.112.3"})
+        self.assertContains(resp, "reverse-DNS-resolves")
+        self.assertContains(resp, "generic hosting-provider PTR record would NOT pass")

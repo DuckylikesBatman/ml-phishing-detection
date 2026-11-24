@@ -95,9 +95,19 @@
     </div>
     <div class="checked-url">{{ result.url }}</div>
     <div class="allowlist-note">
+      {% if result.ptr_verified %}
+      This address isn't on the allowlist directly &mdash; it reverse-DNS-resolves to a hostname under
+      <strong>{{ result.allowlisted_domain }}</strong>, confirmed by forward-resolving that hostname back
+      to this same address (the same check mail servers use to validate a sending IP), and
+      <strong>{{ result.allowlisted_domain }}</strong> itself is on the allowlist. A rented server with a
+      generic hosting-provider PTR record would NOT pass this check &mdash; only an organization already
+      on the vetted list does, no matter which of its own addresses you paste.
+      {% else %}
       <strong>{{ result.allowlisted_domain }}</strong> is on a short, explicit allowlist of globally
       well-known domains/IPs (see <code>detector/allowlist.py</code>) and bypasses the ML score &mdash;
-      this is a plain rule, not a model result. No generalizable retraining/recalibration/model-choice
+      this is a plain rule, not a model result.
+      {% endif %}
+      No generalizable retraining/recalibration/model-choice
       fix was found that scores a page like this near 0% without breaking on other real legitimate
       sites (documented in the project's git history), so it's handled as an explicit exception instead.
       <span class="ml-ref">For reference, the ML model alone scored this {{ result.probability }}% probability of phishing.</span>

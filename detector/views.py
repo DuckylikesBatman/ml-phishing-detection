@@ -64,6 +64,7 @@ def check_url(request):
                 "probability": round(proba * 100, 1),
                 "allowlisted": allowlisted,
                 "allowlisted_domain": row["_content_registered_domain"],
+                "ptr_verified": "_ptr_verified_domain" in row,
                 "page_fetched": row["_page_fetched"],
                 "whois_found": row["_whois_found"],
                 "top_features": [(name, _display_value(df[name].iloc[0])) for name in top_features],
