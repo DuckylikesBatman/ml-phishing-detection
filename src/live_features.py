@@ -197,7 +197,17 @@ def _fetch(url: str):
 
     Guards against SSRF (refuses private/loopback/link-local targets, re-checked after
     every redirect hop since a redirect could point somewhere the original host didn't)
-    and against oversized bodies (reads at most MAX_RESPONSE_BYTES)."""
+    and against oversized bodies (reads at most MAX_RESPONSE_BYTES).
+
+    A non-2xx final response (429 rate-limited, 403 blocked, 404, 500, ...) discards the
+    body: a bot-detection checkpoint or error page is not the real site's content, and
+    scoring its (often tiny, single-link, off-domain) HTML as if it were the real page
+    is actively misleading -- e.g. a Vercel/Cloudflare "prove you're human" interstitial
+    has ~1 link pointing at the security vendor's own domain, which reads as 100%
+    external hyperlinks and torpedoes ratio_extHyperlinks for a page that was never
+    actually seen. Redirect bookkeeping (nb_redirection, nb_external_redirection) and
+    final_url are still returned either way -- those describe real navigation that
+    happened regardless of whether the last hop succeeded."""
     try:
         _assert_safe_host(urlsplit(url).hostname or "")
         resp = requests.get(
@@ -209,10 +219,13 @@ def _fetch(url: str):
         )
         for h in resp.history + [resp]:
             _assert_safe_host(urlsplit(h.url).hostname or "")
-        raw = resp.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
-        html = raw[:MAX_RESPONSE_BYTES].decode(
-            resp.encoding or "utf-8", errors="replace"
-        )
+        if 200 <= resp.status_code < 300:
+            raw = resp.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
+            html = raw[:MAX_RESPONSE_BYTES].decode(
+                resp.encoding or "utf-8", errors="replace"
+            )
+        else:
+            html = ""
     except (requests.RequestException, UnsafeTargetError):
         return "", 0, 0, url
 
