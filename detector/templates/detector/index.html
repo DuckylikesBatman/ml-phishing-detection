@@ -45,19 +45,12 @@
   .verdict { font-size: 1.6rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.02em; }
   .verdict.phishing { color: var(--bad); }
   .verdict.legitimate { color: var(--good); }
-  .verdict.allowlisted { color: var(--accent); }
   .prob { color: var(--muted); font-size: 0.95rem; }
   .checked-url { font-size: 0.85rem; color: var(--muted); word-break: break-all; margin-bottom: 16px; }
-  .allowlist-note {
-    font-size: 0.85rem; color: var(--text); background: #16233f; border: 1px solid #2d4a7a;
-    border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; line-height: 1.5;
-  }
-  .allowlist-note .ml-ref { color: var(--muted); font-size: 0.82rem; display: block; margin-top: 6px; }
   .bar-track { height: 8px; border-radius: 4px; background: #232c42; overflow: hidden; margin-bottom: 18px; }
   .bar-fill { height: 100%; border-radius: 4px; }
   .bar-fill.phishing { background: var(--bad); }
   .bar-fill.legitimate { background: var(--good); }
-  .bar-fill.allowlisted { background: var(--accent); }
   .caveats { font-size: 0.82rem; color: var(--muted); margin: 0 0 16px; padding-left: 18px; }
   .caveats li { margin-bottom: 4px; }
   table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
@@ -89,33 +82,6 @@
 
   {% if result %}
   <div class="card">
-    {% if result.allowlisted %}
-    <div class="verdict-row">
-      <span class="verdict allowlisted">well-known domain/address</span>
-    </div>
-    <div class="checked-url">{{ result.url }}</div>
-    <div class="allowlist-note">
-      {% if result.ptr_verified %}
-      This address isn't on the allowlist directly &mdash; it reverse-DNS-resolves to a hostname under
-      <strong>{{ result.allowlisted_domain }}</strong>, confirmed by forward-resolving that hostname back
-      to this same address (the same check mail servers use to validate a sending IP), and
-      <strong>{{ result.allowlisted_domain }}</strong> itself is on the allowlist. A rented server with a
-      generic hosting-provider PTR record would NOT pass this check &mdash; only an organization already
-      on the vetted list does, no matter which of its own addresses you paste.
-      {% else %}
-      <strong>{{ result.allowlisted_domain }}</strong> is on a short, explicit allowlist of globally
-      well-known domains/IPs (see <code>detector/allowlist.py</code>) and bypasses the ML score &mdash;
-      this is a plain rule, not a model result.
-      {% endif %}
-      No generalizable retraining/recalibration/model-choice
-      fix was found that scores a page like this near 0% without breaking on other real legitimate
-      sites (documented in the project's git history), so it's handled as an explicit exception instead.
-      <span class="ml-ref">For reference, the ML model alone scored this {{ result.probability }}% probability of phishing.</span>
-    </div>
-    <div class="bar-track">
-      <div class="bar-fill allowlisted" style="width: {{ result.probability }}%;"></div>
-    </div>
-    {% else %}
     <div class="verdict-row">
       <span class="verdict {{ result.verdict }}">{{ result.verdict }}</span>
       <span class="prob">{{ result.probability }}% probability of phishing</span>
@@ -124,7 +90,6 @@
     <div class="bar-track">
       <div class="bar-fill {{ result.verdict }}" style="width: {{ result.probability }}%;"></div>
     </div>
-    {% endif %}
 
     <ul class="caveats">
       {% if not result.page_fetched %}
@@ -153,10 +118,9 @@
     Several structural features (e.g. <code>statistical_report</code>, <code>ratio_extErrors</code>)
     are best-effort approximations reverse-engineered from the dataset's columns, not the original
     paper's crawler &mdash; see <code>src/live_features.py</code> for exactly what's approximated.
-    Treat this as a class project demo, not a production security tool. A short, explicit allowlist
-    (<code>detector/allowlist.py</code>) bypasses the model for a handful of globally well-known domains
-    (google.com, wikipedia.org, ...) &mdash; a plain rule, clearly labeled when it fires, not a claim
-    that the model itself was fixed for that case.
+    Treat this as a class project demo, not a production security tool. This is always the model's
+    real, unmodified output &mdash; including for globally well-known sites, which can score
+    higher than intuition suggests (see README for why, and what was tried and rejected).
   </p>
 </main>
 <script>

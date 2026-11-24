@@ -12,7 +12,6 @@ def _sample_row(**overrides):
     row["url"] = "https://example.com"
     row["_page_fetched"] = True
     row["_whois_found"] = True
-    row["_content_registered_domain"] = "example.com"
     row.update(overrides)
     return row
 
@@ -35,7 +34,6 @@ class IndexViewTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "probability of phishing")
         self.assertContains(resp, "Top contributing feature")
-        self.assertNotContains(resp, "bypasses the ML score")
 
     @patch("detector.views.extract_live_row")
     def test_failed_fetch_shows_a_caveat(self, mock_extract):
@@ -43,27 +41,3 @@ class IndexViewTests(TestCase):
         resp = self.client.post("/", {"url": "https://example.com"})
         self.assertContains(resp, "fetch the page itself")
         self.assertContains(resp, "No registration record found")
-
-    @patch("detector.views.extract_live_row")
-    def test_allowlisted_domain_shows_the_rule_based_badge(self, mock_extract):
-        mock_extract.return_value = _sample_row(_content_registered_domain="google.com")
-        resp = self.client.post("/", {"url": "https://www.google.com"})
-        self.assertContains(resp, "bypasses the ML score")
-        self.assertContains(resp, "google.com")
-        # The underlying ML score must still be shown, never hidden.
-        self.assertContains(resp, "probability of phishing")
-
-    @patch("detector.views.extract_live_row")
-    def test_non_allowlisted_domain_is_unaffected(self, mock_extract):
-        mock_extract.return_value = _sample_row(_content_registered_domain="some-random-site.com")
-        resp = self.client.post("/", {"url": "https://some-random-site.com"})
-        self.assertNotContains(resp, "bypasses the ML score")
-
-    @patch("detector.views.extract_live_row")
-    def test_ptr_verified_ip_shows_the_reverse_dns_explanation(self, mock_extract):
-        mock_extract.return_value = _sample_row(
-            _content_registered_domain="github.com", _ptr_verified_domain="github.com"
-        )
-        resp = self.client.post("/", {"url": "140.82.112.3"})
-        self.assertContains(resp, "reverse-DNS-resolves")
-        self.assertContains(resp, "generic hosting-provider PTR record would NOT pass")

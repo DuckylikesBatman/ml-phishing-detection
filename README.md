@@ -189,9 +189,9 @@ verified working end-to-end for both paths (e.g. `github.io` correctly falls thr
 - This is a class-project demo, not a production security tool — don't point it at anything you
   wouldn't otherwise visit, and don't treat its verdict as authoritative.
 
-**Why `google.com` still needs an explicit allowlist, not a model fix.** After the two scale-bug fixes
-above, `google.com` still scored ~18–20%, not near 0%. Before accepting that or chasing it further, four
-things were actually tested against the real test set (not just this one URL):
+**Why `google.com` scores ~18–20%, not near 0% — and why that's shown as-is, not patched.** After the two
+scale-bug fixes above, `google.com` still scored ~18–20%. Before accepting that, four things were actually
+tested against the real test set (not just this one URL):
 - **Probability calibration** (`CalibratedClassifierCV`): a real, global miscalibration does exist, but
   the specific "sparse content" bucket `google.com` falls into is *already* well-calibrated conditionally
   — calibrating wouldn't move its score.
@@ -208,32 +208,26 @@ things were actually tested against the real test set (not just this one URL):
 
 No combination of retraining, recalibration, or model choice reproduces "obviously legitimate" the way a
 human recognizes `google.com` — the 81-feature set and the dataset's own label distribution don't contain
-that information, and manufacturing it would mean either overfitting to this one URL or writing a rule the
-data itself disproves. So `detector/allowlist.py` adds a short, explicit, clearly-labeled exception list
-of ~35 globally well-known domains (checked by exact registered domain via `tldextract`, so it also covers
-that domain's own subdomains, e.g. `accounts.google.com` — never a substring/brand match, so it can't be
-tricked by a look-alike) that bypasses the ML score. The result page always shows **both**: the allowlist
-badge and, for reference, what the ML model alone scored — the real number is never hidden, only the
-headline verdict changes. This is standard real-world anti-phishing practice (browsers and commercial
-tools maintain similar allowlists for top-global-traffic sites), not a machine-learning technique, and
-it's documented here as exactly that: a plain rule layered on top of an honest model, not a fix to the model.
+that information. A short, explicit allowlist (bypassing the ML score for a handful of well-known domains)
+was built and tested at one point and genuinely worked — but it was then deliberately removed: this project
+exists to show the model's real behavior, and a rule-based exception, however clearly labeled, is still a
+patch over that behavior rather than an honest result. What's shown now, for every URL including `google.com`,
+is always the model's unmodified output. The finding above is kept here specifically *because* it's more
+valuable than a clean number would be: it demonstrates that the elevated score is a real, data-grounded
+property of this feature set and training distribution (see the no-JS-execution limitation above), not
+something a different model, a recalibration, or a plausible-sounding rule can responsibly fix away.
 
-**Raw IPs get the same treatment, generalized via reverse DNS instead of a fixed list.** `ip` (hostname is
-a raw IP, not a domain) is a genuinely strong signal in the training data — 88.2% of raw-IP URLs there are
-phishing, vs. 43.2% for domain-name URLs, since attackers use bare IPs for free/anonymous hosting. So this
-isn't a case like "old domain" where the rule gets rejected; the model should stay suspicious of IPs in
-general. But Google's/Cloudflare's/GitHub's own IPs are never going to be a phishing page either way, and
-hand-listing every IP a handful of trusted organizations happen to own doesn't scale. Instead,
-`src/live_features.py` reverse-resolves a raw IP (PTR) and forward-confirms the result actually points
-back to the same IP (FCrDNS — the same check mail servers use to validate a sending IP), then checks if
-*that* confirmed hostname's registered domain is already on the allowlist. Deliberately not "any IP with a
-valid PTR is fine": a phishing site on a rented VPS gets a PTR for the *hosting provider*
-(`ec2-...-amazonaws.com`), and trusting that would make rented infrastructure look more legitimate than
-today's default — confirmed this isn't a regression by checking that `stackoverflow.com`'s IP (legitimate,
-but not on the allowlist) correctly returns no match. Proof case: `140.82.112.3`, a GitHub edge IP never
-hardcoded anywhere, correctly resolves to `github.com` via this mechanism and gets allowlisted — verified
-end-to-end through the running server. One known gap: `8.8.8.8` doesn't newly match through this path,
-because `dns.google` uses Google's own `.google` TLD, so its registered domain is `dns.google`, not
-`google.com`; it's still covered by the direct hardcoded entry either way.
+**The same question for raw IPs, resolved the same way.** `ip` (hostname is a raw IP, not a domain) is a
+genuinely strong signal in the training data — 88.2% of raw-IP URLs there are phishing, vs. 43.2% for
+domain-name URLs, since attackers use bare IPs for free/anonymous hosting. An IP-based allowlist (extended
+with reverse-DNS verification — confirming an IP's PTR record resolves to, and forward-confirms back from,
+an already-trusted organization like Google or GitHub, the same technique mail servers use to validate a
+sending IP) was also built, tested end-to-end, and also removed for the same reason. It's worth recording
+what it got right, since a future version of this project (or a real production system) might reasonably
+want it back: it correctly refused to trust a phishing site's rented-VPS hosting-provider PTR
+(`ec2-...-amazonaws.com`) while correctly recognizing `140.82.112.3`, a GitHub edge IP never hardcoded
+anywhere, purely from its *verified* reverse DNS. That distinction — verifying which organization actually
+operates an address, rather than trusting any address with *some* PTR record — is the part worth keeping
+in mind if this gets revisited.
 
-Tests: `python3 manage.py test detector` (7 tests, all mocked — no network calls).
+Tests: `python3 manage.py test detector` (4 tests, all mocked — no network calls).
