@@ -33,6 +33,9 @@ from src.preprocess import ZERO_VARIANCE_COLS
 USER_AGENT = "Mozilla/5.0 (compatible; PhishingDetectorDemo/1.0; +student project)"
 REQUEST_TIMEOUT = 6
 MAX_RESPONSE_BYTES = 2_000_000  # cap how much page body we'll ever read, so a malicious/huge page can't DoS the server
+RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
+
+_rdap_bootstrap_cache = None  # {tld: rdap_base_url}, fetched once per process
 
 
 class UnsafeTargetError(Exception):
@@ -239,8 +242,62 @@ def _fetch(url: str):
     return html, len(history), nb_ext_redir, resp.url
 
 
+def _get_rdap_bootstrap() -> dict:
+    """IANA's free, public TLD -> RDAP-server map (data.iana.org/rdap/dns.json),
+    fetched once per process and cached. Keyed by a single TLD label (e.g. "uk", not
+    "co.uk" -- confirmed against the live file: all ~1,200 keys are single-label;
+    a sub-delegated namespace like co.uk is handled by the "uk" registry's own server)."""
+    global _rdap_bootstrap_cache
+    if _rdap_bootstrap_cache is None:
+        _rdap_bootstrap_cache = {}
+        try:
+            data = requests.get(RDAP_BOOTSTRAP_URL, timeout=REQUEST_TIMEOUT).json()
+            for tlds, urls in data.get("services", []):
+                for tld in tlds:
+                    _rdap_bootstrap_cache[tld.lower()] = urls[0].rstrip("/")
+        except (requests.RequestException, ValueError):
+            pass  # leave the cache empty; _rdap_lookup's caller falls back to WHOIS
+    return _rdap_bootstrap_cache
+
+
+def _parse_rdap_date(s: str):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).replace(tzinfo=None)
+
+
+def _rdap_lookup(domain: str):
+    """Return (domain_age_days, registration_length_days, found) via RDAP, the
+    structured JSON successor to WHOIS -- None/False if this TLD has no RDAP server
+    in the bootstrap file yet, or the lookup fails for any reason (caller falls back
+    to _whois_lookup either way)."""
+    tld = domain.rsplit(".", 1)[-1].lower()
+    base_url = _get_rdap_bootstrap().get(tld)
+    if not base_url:
+        return None, None, False
+    try:
+        resp = requests.get(
+            f"{base_url}/domain/{domain}",
+            headers={"Accept": "application/rdap+json", "User-Agent": USER_AGENT},
+            timeout=REQUEST_TIMEOUT,
+        )
+        if resp.status_code != 200:
+            return None, None, False
+        events = {e.get("eventAction"): e.get("eventDate") for e in resp.json().get("events", [])}
+        if "registration" not in events:
+            return None, None, False
+        creation = _parse_rdap_date(events["registration"])
+        now = datetime.now()
+        age_days = (now - creation).days
+        reg_len_days = (
+            (_parse_rdap_date(events["expiration"]) - now).days if "expiration" in events else None
+        )
+        return age_days, reg_len_days, True
+    except (requests.RequestException, ValueError, KeyError):
+        return None, None, False
+
+
 def _whois_lookup(domain: str):
     """Return (domain_age_days, registration_length_days, found) via WHOIS; None/False on failure.
+    Fallback for TLDs RDAP doesn't cover yet -- see _rdap_lookup, which is tried first.
 
     registration_length is days remaining UNTIL expiration (from now), not the domain's
     total lifetime from creation to expiration -- confirmed against the dataset's own
@@ -266,6 +323,16 @@ def _whois_lookup(domain: str):
         return age_days, reg_len_days, True
     except Exception:
         return None, None, False
+
+
+def _domain_age_lookup(domain: str):
+    """Try RDAP (modern, structured, more reliable) first, fall back to WHOIS (older,
+    text-based, more TLD coverage but fragile parsing) if RDAP has no server for this
+    TLD or the lookup fails for any reason."""
+    age_days, reg_len_days, found = _rdap_lookup(domain)
+    if found:
+        return age_days, reg_len_days, found
+    return _whois_lookup(domain)
 
 
 def extract_live_row(original_url: str) -> dict:
@@ -507,7 +574,7 @@ def extract_live_row(original_url: str) -> dict:
     except Exception:
         row["dns_record"] = 1
 
-    age_days, reg_len_days, whois_found = _whois_lookup(content_registered_domain)
+    age_days, reg_len_days, whois_found = _domain_age_lookup(content_registered_domain)
     row["whois_registered_domain"] = (
         0 if whois_found else 1
     )  # rare=1 ("lookup failed / unverifiable")

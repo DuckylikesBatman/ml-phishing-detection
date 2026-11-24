@@ -42,7 +42,7 @@ class IndexViewTests(TestCase):
         mock_extract.return_value = _sample_row(_page_fetched=False, _whois_found=False)
         resp = self.client.post("/", {"url": "https://example.com"})
         self.assertContains(resp, "fetch the page itself")
-        self.assertContains(resp, "No WHOIS record found")
+        self.assertContains(resp, "No registration record found")
 
     @patch("detector.views.extract_live_row")
     def test_allowlisted_domain_shows_the_rule_based_badge(self, mock_extract):

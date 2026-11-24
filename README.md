@@ -125,7 +125,8 @@ Then open `http://127.0.0.1:8000/`, paste a URL, and submit.
 **How it works.** You paste a raw URL — not pre-computed feature values. `src/live_features.py`
 fetches the page and reconstructs, live, the ~81 raw columns the model needs: URL/hostname/path
 lexical counts, word-length stats, HTML structure (hyperlink ratios, forms, favicon, iframes, ...),
-a DNS lookup, and a WHOIS lookup for `domain_age` / `domain_registration_length`. The result is scored
+a DNS lookup, and an RDAP lookup (falling back to WHOIS where RDAP has no server for the TLD yet) for
+`domain_age` / `domain_registration_length`. The result is scored
 by **the notebook 04, Section 11 model** — Random Forest *without* `google_index`, `page_rank`, or
 `web_traffic` — trained once by `src/train_no_reputation_model.py` and saved to
 `models/phishing_model_no_reputation.joblib` (that ablation was only ever fit inline in the notebook
@@ -133,6 +134,16 @@ before; this is the first time it's a standalone artifact). That choice isn't ju
 robustness story from Section 11 — it's also the only option *available* live: Google's PageRank API
 and the Alexa web-traffic-rank API the original dataset used are both long discontinued, so a live
 version of the full model couldn't get real values for those three columns even if it wanted them.
+
+**RDAP, not just WHOIS, for domain age.** WHOIS is a legacy text protocol ICANN has been phasing out
+since GDPR pushed registrars to redact or reformat it — `python-whois` sometimes gets back `None` or a
+malformed date because of this. RDAP is its structured, JSON-based successor; IANA publishes a free,
+public bootstrap file (`data.iana.org/rdap/dns.json`) mapping every TLD to its official RDAP server, so
+`src/live_features.py` fetches that once per process, looks up the live domain's RDAP server, and reads
+clean `registration`/`expiration` event dates directly from JSON — no API key, no signup, no text parsing.
+Confirmed against `python-whois` for `google.com`: identical creation date (1997-09-15) and age. Not every
+TLD has an RDAP server yet (`.io` is a current gap), so `_whois_lookup` is still tried as a fallback —
+verified working end-to-end for both paths (e.g. `github.io` correctly falls through to WHOIS).
 
 **Known limitations, stated plainly:**
 - The feature extractor is a best-effort reimplementation from the dataset's column names and
