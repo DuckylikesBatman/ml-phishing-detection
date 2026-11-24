@@ -182,7 +182,7 @@ def _registered_domain(url_or_href: str, fallback_host: str) -> str:
     ext = tldextract.extract(
         url_or_href if "://" in url_or_href else f"http://{fallback_host}{url_or_href}"
     )
-    return ext.registered_domain or fallback_host
+    return ext.top_domain_under_public_suffix or fallback_host
 
 
 def _is_internal(href: str, hostname: str, registered_domain: str) -> bool:
@@ -233,10 +233,10 @@ def _fetch(url: str):
         return "", 0, 0, url
 
     history = resp.history
-    start_domain = tldextract.extract(url).registered_domain
+    start_domain = tldextract.extract(url).top_domain_under_public_suffix
     nb_ext_redir = 0
     for h in history:
-        if tldextract.extract(h.url).registered_domain != start_domain:
+        if tldextract.extract(h.url).top_domain_under_public_suffix != start_domain:
             nb_ext_redir = 1
             break
     return html, len(history), nb_ext_redir, resp.url
@@ -356,15 +356,15 @@ def extract_live_row(original_url: str) -> dict:
     same_domain_redirect = (
         nb_redir > 0
         and nb_ext_redir == 0
-        and tldextract.extract(final_url).registered_domain
-        == tldextract.extract(original_url).registered_domain
+        and tldextract.extract(final_url).top_domain_under_public_suffix
+        == tldextract.extract(original_url).top_domain_under_public_suffix
     )
     url = final_url if same_domain_redirect else original_url
 
     parts = urlsplit(url)
     hostname = (parts.hostname or "").lower()
     ext = tldextract.extract(url)
-    registered_domain = ext.registered_domain or hostname
+    registered_domain = ext.top_domain_under_public_suffix or hostname
     subdomain = ext.subdomain or ""
     tld = ext.suffix or "none"
     path = parts.path or ""
@@ -457,7 +457,7 @@ def extract_live_row(original_url: str) -> dict:
 
     content_ext = tldextract.extract(final_url)
     content_hostname = (urlsplit(final_url).hostname or hostname).lower()
-    content_registered_domain = content_ext.registered_domain or content_hostname
+    content_registered_domain = content_ext.top_domain_under_public_suffix or content_hostname
     content_domain_only = (content_ext.domain or "").lower()
     row["_content_registered_domain"] = content_registered_domain
 

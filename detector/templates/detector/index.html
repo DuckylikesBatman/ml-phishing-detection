@@ -91,12 +91,12 @@
   <div class="card">
     {% if result.allowlisted %}
     <div class="verdict-row">
-      <span class="verdict allowlisted">well-known domain</span>
+      <span class="verdict allowlisted">well-known domain/address</span>
     </div>
     <div class="checked-url">{{ result.url }}</div>
     <div class="allowlist-note">
       <strong>{{ result.allowlisted_domain }}</strong> is on a short, explicit allowlist of globally
-      well-known domains (see <code>detector/allowlist.py</code>) and bypasses the ML score &mdash;
+      well-known domains/IPs (see <code>detector/allowlist.py</code>) and bypasses the ML score &mdash;
       this is a plain rule, not a model result. No generalizable retraining/recalibration/model-choice
       fix was found that scores a page like this near 0% without breaking on other real legitimate
       sites (documented in the project's git history), so it's handled as an explicit exception instead.

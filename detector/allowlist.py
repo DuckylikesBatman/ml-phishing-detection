@@ -21,7 +21,18 @@ be tricked by a look-alike domain the way a naive "contains 'google'" check coul
 It intentionally does not try to be exhaustive: the point is a short, defensible
 list of sites that are obviously never themselves a phishing page, not a general
 reputation service.
-"""
+
+A handful of well-known raw IP addresses (e.g. 8.8.8.8) are included the same way,
+for the same reason, on purpose NOT as a general policy change: `ip` (hostname is a
+raw IP rather than a domain name) is a genuinely strong signal in the training data
+-- 88.2% of raw-IP URLs there are phishing, vs. 43.2% for domain-name URLs, because
+attackers use bare IPs precisely because they're free/anonymous to stand up. That's
+much stronger evidence than the "old domain" rule that got rejected, so the model
+should keep treating raw IPs as suspicious in general. Google/Cloudflare's own public
+DNS resolvers are simply never going to be a phishing page either way, so they're
+listed by exact IP string the same way google.com is listed by exact domain --
+tldextract has no `registered_domain` for an IP, so this module's lookup already
+falls back to the raw hostname/IP string with no extra code path needed."""
 
 ALLOWLISTED_DOMAINS = frozenset({
     "google.com", "youtube.com", "wikipedia.org", "wikimedia.org",
@@ -33,6 +44,8 @@ ALLOWLISTED_DOMAINS = frozenset({
     "tiktok.com", "baidu.com", "yandex.com", "wordpress.com", "adobe.com",
     "zoom.us", "dropbox.com", "paypal.com", "ebay.com", "spotify.com",
     "twitch.tv", "discord.com", "telegram.org", "cloudflare.com", "mozilla.org",
+    # well-known public DNS resolvers -- see module docstring for why IPs are here
+    "8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1",
 })
 
 
