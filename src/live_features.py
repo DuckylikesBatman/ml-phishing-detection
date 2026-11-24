@@ -193,7 +193,7 @@ def _is_internal(href: str, hostname: str, registered_domain: str) -> bool:
 
 
 def _fetch(url: str):
-    """GET the URL once; return (html_text_or_empty, nb_redirection, nb_external_redirection).
+    """GET the URL once; return (html_text_or_empty, nb_redirection, nb_external_redirection, final_url).
 
     Guards against SSRF (refuses private/loopback/link-local targets, re-checked after
     every redirect hop since a redirect could point somewhere the original host didn't)
@@ -214,7 +214,7 @@ def _fetch(url: str):
             resp.encoding or "utf-8", errors="replace"
         )
     except (requests.RequestException, UnsafeTargetError):
-        return "", 0, 0
+        return "", 0, 0, url
 
     history = resp.history
     start_domain = tldextract.extract(url).registered_domain
@@ -223,7 +223,7 @@ def _fetch(url: str):
         if tldextract.extract(h.url).registered_domain != start_domain:
             nb_ext_redir = 1
             break
-    return html, len(history), nb_ext_redir
+    return html, len(history), nb_ext_redir, resp.url
 
 
 def _whois_lookup(domain: str):
@@ -248,11 +248,32 @@ def _whois_lookup(domain: str):
         return None, None, False
 
 
-def extract_live_row(url: str) -> dict:
+def extract_live_row(original_url: str) -> dict:
     """Return a dict with every raw column src.preprocess.load_raw() would have for
     this URL, computed live, ready to pass through src.preprocess.add_features()."""
-    if "://" not in url:
-        url = "http://" + url
+    if "://" not in original_url:
+        original_url = "http://" + original_url
+
+    # ---------------- live fetch: redirects + HTML content ----------------
+    # Fetch first, before any lexical parsing: the dataset's own URLs are mostly
+    # already in canonical form (www., https, ...), so scoring the literal thing a
+    # user typed (e.g. a bare "google.com") against features computed on *that*
+    # string -- rather than the page it actually lands on -- is out of distribution
+    # for no real reason. If the redirect chain only normalizes within the same
+    # registered domain (apex -> www, http -> https, added trailing slash), we
+    # compute lexical features from the final landing URL instead. A redirect to a
+    # genuinely different domain is kept on the *original* URL -- that cross-domain
+    # jump is exactly the kind of thing phishing detection needs to see, and
+    # nb_external_redirection already flags that it happened.
+    html, nb_redir, nb_ext_redir, final_url = _fetch(original_url)
+    same_domain_redirect = (
+        nb_redir > 0
+        and nb_ext_redir == 0
+        and tldextract.extract(final_url).registered_domain
+        == tldextract.extract(original_url).registered_domain
+    )
+    url = final_url if same_domain_redirect else original_url
+
     parts = urlsplit(url)
     hostname = (parts.hostname or "").lower()
     ext = tldextract.extract(url)
@@ -262,7 +283,7 @@ def extract_live_row(url: str) -> dict:
     path = parts.path or ""
     domain_only = (ext.domain or "").lower()
 
-    row = {"url": url}
+    row = {"url": original_url}
 
     # ---------------- lexical: whole URL / hostname / path ----------------
     row["length_url"] = len(url)
@@ -338,17 +359,30 @@ def extract_live_row(url: str) -> dict:
         0  # approximation: no live PhishTank/StopBadware lookup wired up
     )
 
-    # ---------------- live fetch: redirects + HTML content ----------------
-    html, row["nb_redirection"], row["nb_external_redirection"] = _fetch(url)
+    # ---------------- HTML content (already fetched above) ----------------
+    # Content is always from final_url, regardless of which URL the lexical features
+    # above used -- so "internal vs. external" and "does the title mention the
+    # domain" must be judged against final_url's domain, not a shortener/redirector's.
+    row["nb_redirection"] = nb_redir
+    row["nb_external_redirection"] = nb_ext_redir
     row["_page_fetched"] = bool(html)
     soup = BeautifulSoup(html, "html.parser")
+
+    content_ext = tldextract.extract(final_url)
+    content_hostname = (urlsplit(final_url).hostname or hostname).lower()
+    content_registered_domain = content_ext.registered_domain or content_hostname
+    content_domain_only = (content_ext.domain or "").lower()
 
     anchors = soup.find_all("a")
     hrefs = [a.get("href", "") for a in anchors]
     nb_links = len(anchors)
     row["nb_hyperlinks"] = nb_links
     if nb_links:
-        internal = sum(1 for h in hrefs if _is_internal(h, hostname, registered_domain))
+        internal = sum(
+            1
+            for h in hrefs
+            if _is_internal(h, content_hostname, content_registered_domain)
+        )
         row["ratio_intHyperlinks"] = 100 * internal / nb_links
         row["ratio_extHyperlinks"] = 100 * (nb_links - internal) / nb_links
         unsafe = sum(
@@ -367,7 +401,7 @@ def extract_live_row(url: str) -> dict:
         1
         for c in css_links
         if c.get("href")
-        and not _is_internal(c.get("href"), hostname, registered_domain)
+        and not _is_internal(c.get("href"), content_hostname, content_registered_domain)
     )
     row["ratio_extRedirection"] = float(
         row["nb_external_redirection"]
@@ -387,7 +421,9 @@ def extract_live_row(url: str) -> dict:
         if (
             favicon
             and favicon.get("href")
-            and not _is_internal(favicon.get("href"), hostname, registered_domain)
+            and not _is_internal(
+                favicon.get("href"), content_hostname, content_registered_domain
+            )
         )
         else 0
     )
@@ -406,7 +442,9 @@ def extract_live_row(url: str) -> dict:
     ]
     if media_srcs:
         internal_media = sum(
-            1 for s in media_srcs if _is_internal(s, hostname, registered_domain)
+            1
+            for s in media_srcs
+            if _is_internal(s, content_hostname, content_registered_domain)
         )
         row["ratio_intMedia"] = 100 * internal_media / len(media_srcs)
         row["ratio_extMedia"] = (
@@ -423,13 +461,13 @@ def extract_live_row(url: str) -> dict:
     title_text = soup.find("title").get_text().strip() if soup.find("title") else ""
     row["empty_title"] = 1 if not title_text else 0
     row["domain_in_title"] = (
-        1 if domain_only and domain_only in title_text.lower() else 0
+        1 if content_domain_only and content_domain_only in title_text.lower() else 0
     )
     row["domain_with_copyright"] = (
         1
-        if domain_only
+        if content_domain_only
         and re.search(
-            r"(?:\xa9|copyright)[^\n]{0,80}" + re.escape(domain_only),
+            r"(?:\xa9|copyright)[^\n]{0,80}" + re.escape(content_domain_only),
             html,
             re.IGNORECASE,
         )
@@ -437,15 +475,18 @@ def extract_live_row(url: str) -> dict:
     )
 
     # ---------------- DNS / WHOIS ----------------
+    # Checked against the domain actually hosting the content, not a shortener/redirector
+    # (the realistic attack is a shortener hiding a freshly-registered phishing domain --
+    # WHOIS on the shortener itself would mask exactly that).
     try:
-        socket.gethostbyname(hostname)
+        socket.gethostbyname(content_hostname)
         row["dns_record"] = (
             0  # resolves fine -- the common case (dataset's dns_record is rare=1)
         )
     except Exception:
         row["dns_record"] = 1
 
-    age_days, reg_len_days, whois_found = _whois_lookup(registered_domain)
+    age_days, reg_len_days, whois_found = _whois_lookup(content_registered_domain)
     row["whois_registered_domain"] = (
         0 if whois_found else 1
     )  # rare=1 ("lookup failed / unverifiable")
