@@ -22,6 +22,12 @@ class IndexViewTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "Check")
 
+    def test_get_shows_allowed_and_blocked_rules(self):
+        resp = self.client.get("/")
+        self.assertContains(resp, "Allowed")
+        self.assertContains(resp, "Blocked automatically")
+        self.assertContains(resp, "SSRF protection")
+
     def test_empty_url_is_rejected(self):
         resp = self.client.post("/", {"url": ""})
         self.assertEqual(resp.status_code, 200)

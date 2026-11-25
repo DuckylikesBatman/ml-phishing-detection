@@ -61,6 +61,20 @@
     margin-top: 28px; padding-top: 16px; line-height: 1.5;
   }
   code { background: #0a0e18; padding: 1px 5px; border-radius: 4px; font-size: 0.85em; }
+  .rules { display: flex; gap: 14px; margin-bottom: 24px; }
+  @media (max-width: 480px) { .rules { flex-direction: column; } }
+  .rules .col {
+    flex: 1; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+    background: var(--panel);
+  }
+  .rules .col h2 {
+    font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+    margin: 0 0 8px;
+  }
+  .rules .col.allowed h2 { color: var(--good); }
+  .rules .col.blocked h2 { color: var(--bad); }
+  .rules ul { margin: 0; padding-left: 18px; font-size: 0.78rem; color: var(--muted); line-height: 1.6; }
+  .rules li { margin-bottom: 3px; }
 </style>
 </head>
 <body>
@@ -72,6 +86,27 @@
     Section 11 &mdash; the version retrained without <code>google_index</code> / <code>page_rank</code> /
     <code>web_traffic</code>, since those can't be queried live anymore anyway.
   </p>
+
+  <div class="rules">
+    <div class="col allowed">
+      <h2>Allowed</h2>
+      <ul>
+        <li>Any public website (http/https)</li>
+        <li>Bare domains &mdash; <code>example.com</code> works, no need to type a scheme</li>
+        <li>Raw public IP addresses</li>
+        <li>URLs that redirect, time out, or fail to load &mdash; handled gracefully, not rejected</li>
+      </ul>
+    </div>
+    <div class="col blocked">
+      <h2>Blocked automatically</h2>
+      <ul>
+        <li>Private network addresses (e.g. <code>192.168.x.x</code>, <code>10.x.x.x</code>) &mdash; SSRF protection</li>
+        <li>Loopback addresses (<code>127.0.0.1</code>, <code>localhost</code>)</li>
+        <li>Link-local / cloud-metadata addresses (<code>169.254.x.x</code>)</li>
+        <li>Response bodies over 2&nbsp;MB &mdash; only the first 2&nbsp;MB is ever read</li>
+      </ul>
+    </div>
+  </div>
 
   <form method="post">
     {% csrf_token %}
