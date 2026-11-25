@@ -230,4 +230,7 @@ anywhere, purely from its *verified* reverse DNS. That distinction — verifying
 operates an address, rather than trusting any address with *some* PTR record — is the part worth keeping
 in mind if this gets revisited.
 
-Tests: `python3 manage.py test detector` (4 tests, all mocked — no network calls).
+Tests: `python3 manage.py test detector` (4 view-layer tests, mocked, no network calls) and
+`python3 -m unittest src.test_live_features` (18 unit tests for the pure feature-extraction logic —
+word stats, char-repeat, domain matching, the SSRF guard — the exact functions where this session's
+real bugs lived).
