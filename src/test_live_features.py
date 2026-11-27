@@ -2,23 +2,29 @@
 Unit tests for the pure, network-free parts of src/live_features.py.
 
 Every real bug found this session lived in this module (feature-scale errors,
-redirect-handling mistakes, the bot-checkpoint scoring bug) -- it had zero test
-coverage before this file, only end-to-end manual checks. These tests don't hit
-the network: _assert_safe_host is tested against literal IP strings (getaddrinfo
-resolves those locally, no DNS lookup), and the rest are pure string functions.
+redirect-handling mistakes, the bot-checkpoint scoring bug, a redirect-based SSRF
+bypass, two malformed-URL crashes) -- it had zero test coverage before this file,
+only end-to-end manual checks. These tests don't hit the network: _assert_safe_host
+is tested against literal IP strings (getaddrinfo resolves those locally, no DNS
+lookup), _fetch's redirect-chasing is tested with requests.get mocked out, and the
+rest are pure string functions.
 
 Run with: python3 -m unittest src.test_live_features -v
 """
 import unittest
+from unittest.mock import MagicMock, patch
 
 from src.live_features import (
+    InvalidURLError,
     UnsafeTargetError,
     _assert_safe_host,
     _char_repeat,
+    _fetch,
     _is_internal,
     _registered_domain,
     _word_stats,
     _words,
+    extract_live_row,
 )
 
 
@@ -97,6 +103,71 @@ class SsrfGuardTests(unittest.TestCase):
     def test_unresolvable_hostname_does_not_raise(self):
         # DNS failure is handled by the caller (becomes "couldn't fetch"), not here
         _assert_safe_host("this-host-should-not-exist-12345.invalid")
+
+
+class FetchRedirectSsrfTests(unittest.TestCase):
+    """_fetch must check _assert_safe_host BEFORE each redirect hop, not after --
+    otherwise a public URL that redirects to an internal address would already
+    have been requested by the time anything notices."""
+
+    def test_redirect_to_private_address_is_never_requested(self):
+        redirect_resp = MagicMock()
+        redirect_resp.is_redirect = True
+        redirect_resp.headers = {"Location": "http://169.254.169.254/latest/meta-data/"}
+        redirect_resp.status_code = 302
+        redirect_resp.url = "http://public-but-redirects.example/"
+
+        requested = []
+
+        def fake_get(url, **kwargs):
+            requested.append(url)
+            if url == "http://public-but-redirects.example/":
+                return redirect_resp
+            raise AssertionError(f"must never request {url}")
+
+        with patch("src.live_features.requests.get", side_effect=fake_get):
+            html, nb_redir, nb_ext, final_url = _fetch("http://public-but-redirects.example/")
+
+        self.assertEqual(requested, ["http://public-but-redirects.example/"])
+        self.assertEqual((html, nb_redir, nb_ext), ("", 0, 0))
+
+    def test_redirect_to_safe_external_domain_is_followed(self):
+        redirect_resp = MagicMock()
+        redirect_resp.is_redirect = True
+        redirect_resp.headers = {"Location": "https://other-site.org/"}
+        redirect_resp.status_code = 302
+
+        final_resp = MagicMock()
+        final_resp.is_redirect = False
+        final_resp.status_code = 200
+        final_resp.url = "https://other-site.org/"
+        final_resp.encoding = "utf-8"
+        final_resp.raw.read.return_value = b"<html></html>"
+
+        def fake_get(url, **kwargs):
+            return redirect_resp if url == "http://start-site.com/" else final_resp
+
+        with patch("src.live_features.requests.get", side_effect=fake_get):
+            html, nb_redir, nb_ext, final_url = _fetch("http://start-site.com/")
+
+        self.assertEqual(nb_redir, 1)
+        self.assertEqual(nb_ext, 1)  # start-site.com -> other-site.org is cross-domain
+        self.assertEqual(final_url, "https://other-site.org/")
+
+
+class MalformedUrlTests(unittest.TestCase):
+    """extract_live_row must never let a malformed URL reach the Django view as a
+    raw, uncaught exception -- the page promises malformed input is "handled
+    gracefully, not rejected"."""
+
+    def test_unparseable_ipv6_literal_raises_a_clean_error(self):
+        with self.assertRaises(InvalidURLError):
+            extract_live_row("http://[::1")
+
+    def test_malformed_port_does_not_crash(self):
+        with patch("src.live_features._fetch", return_value=("", 0, 0, "http://example.com:abc/path")):
+            row = extract_live_row("http://example.com:abc/path")
+        self.assertEqual(row["port"], 1)  # unparseable port treated as suspicious, not fatal
 
 
 if __name__ == "__main__":

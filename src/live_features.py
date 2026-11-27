@@ -33,6 +33,7 @@ from src.preprocess import ZERO_VARIANCE_COLS
 USER_AGENT = "Mozilla/5.0 (compatible; PhishingDetectorDemo/1.0; +student project)"
 REQUEST_TIMEOUT = 6
 MAX_RESPONSE_BYTES = 2_000_000  # cap how much page body we'll ever read, so a malicious/huge page can't DoS the server
+MAX_REDIRECTS = 10
 RDAP_BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 
 _rdap_bootstrap_cache = None  # {tld: rdap_base_url}, fetched once per process
@@ -45,6 +46,13 @@ class UnsafeTargetError(Exception):
     a classic SSRF pattern. Without this check, someone could point it at
     http://169.254.169.254/ (cloud metadata), http://localhost:5432/, or another
     internal address and use this demo as a probe into the server's own network."""
+
+
+class InvalidURLError(Exception):
+    """Raised when the pasted text can't be parsed as a URL at all (e.g. an
+    unterminated IPv6 literal like "http://[::1"). Nothing downstream --
+    hostname, TLD, path -- can be computed, so this is surfaced to the view as
+    a clean "couldn't understand this URL" message instead of a raw 500."""
 
 
 def _assert_safe_host(hostname: str) -> None:
@@ -196,11 +204,19 @@ def _is_internal(href: str, hostname: str, registered_domain: str) -> bool:
 
 
 def _fetch(url: str):
-    """GET the URL once; return (html_text_or_empty, nb_redirection, nb_external_redirection, final_url).
+    """GET the URL; return (html_text_or_empty, nb_redirection, nb_external_redirection, final_url).
 
-    Guards against SSRF (refuses private/loopback/link-local targets, re-checked after
-    every redirect hop since a redirect could point somewhere the original host didn't)
-    and against oversized bodies (reads at most MAX_RESPONSE_BYTES).
+    Guards against SSRF (refuses private/loopback/link-local targets) and against
+    oversized bodies (reads at most MAX_RESPONSE_BYTES).
+
+    Redirects are followed manually, one hop at a time with allow_redirects=False,
+    checking _assert_safe_host BEFORE issuing each hop's request -- not after the
+    fact on resp.history. requests' own allow_redirects=True already performs the
+    GET to every hop in the chain before any of our code runs; checking history
+    afterwards only decides whether to use the result, it doesn't stop the request
+    to an internal address from having gone out. A public page that 302s to
+    http://169.254.169.254/ (or any other internal target) must never be requested
+    at all, so each hop is validated before it's fetched, not after.
 
     A non-2xx final response (429 rate-limited, 403 blocked, 404, 500, ...) discards the
     body: a bot-detection checkpoint or error page is not the real site's content, and
@@ -211,17 +227,27 @@ def _fetch(url: str):
     actually seen. Redirect bookkeeping (nb_redirection, nb_external_redirection) and
     final_url are still returned either way -- those describe real navigation that
     happened regardless of whether the last hop succeeded."""
+    history_urls = [url]
+    current = url
+    resp = None
     try:
-        _assert_safe_host(urlsplit(url).hostname or "")
-        resp = requests.get(
-            url,
-            headers={"User-Agent": USER_AGENT},
-            timeout=REQUEST_TIMEOUT,
-            allow_redirects=True,
-            stream=True,
-        )
-        for h in resp.history + [resp]:
-            _assert_safe_host(urlsplit(h.url).hostname or "")
+        for _ in range(MAX_REDIRECTS + 1):
+            _assert_safe_host(urlsplit(current).hostname or "")
+            resp = requests.get(
+                current,
+                headers={"User-Agent": USER_AGENT},
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
+                stream=True,
+            )
+            if resp.is_redirect and resp.headers.get("Location"):
+                current = requests.compat.urljoin(current, resp.headers["Location"])
+                history_urls.append(current)
+                continue
+            break
+        else:
+            return "", 0, 0, url  # too many hops -- give up rather than loop forever
+
         if 200 <= resp.status_code < 300:
             raw = resp.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
             html = raw[:MAX_RESPONSE_BYTES].decode(
@@ -229,17 +255,17 @@ def _fetch(url: str):
             )
         else:
             html = ""
-    except (requests.RequestException, UnsafeTargetError):
+    except (requests.RequestException, UnsafeTargetError, ValueError):
         return "", 0, 0, url
 
-    history = resp.history
+    nb_redir = len(history_urls) - 1
     start_domain = tldextract.extract(url).top_domain_under_public_suffix
     nb_ext_redir = 0
-    for h in history:
-        if tldextract.extract(h.url).top_domain_under_public_suffix != start_domain:
+    for hop_url in history_urls[1:]:
+        if tldextract.extract(hop_url).top_domain_under_public_suffix != start_domain:
             nb_ext_redir = 1
             break
-    return html, len(history), nb_ext_redir, resp.url
+    return html, nb_redir, nb_ext_redir, resp.url
 
 
 def _get_rdap_bootstrap() -> dict:
@@ -361,8 +387,14 @@ def extract_live_row(original_url: str) -> dict:
     )
     url = final_url if same_domain_redirect else original_url
 
-    parts = urlsplit(url)
-    hostname = (parts.hostname or "").lower()
+    try:
+        parts = urlsplit(url)
+        hostname = (parts.hostname or "").lower()
+    except ValueError as e:
+        # e.g. "http://[::1" -- an unterminated IPv6 literal. urlsplit() can't even
+        # produce a hostname/path here, so nothing below is computable; surface a
+        # clean, catchable error instead of letting the raw ValueError reach the view.
+        raise InvalidURLError(f"Can't parse {original_url!r} as a URL: {e}") from e
     ext = tldextract.extract(url)
     registered_domain = ext.top_domain_under_public_suffix or hostname
     subdomain = ext.subdomain or ""
@@ -405,7 +437,10 @@ def extract_live_row(original_url: str) -> dict:
         sum(c.isdigit() for c in hostname) / len(hostname) if hostname else 0.0
     )
     row["punycode"] = 1 if "xn--" in hostname else 0
-    row["port"] = 1 if parts.port and parts.port not in (80, 443) else 0
+    try:
+        row["port"] = 1 if parts.port and parts.port not in (80, 443) else 0
+    except ValueError:
+        row["port"] = 1  # e.g. "example.com:abc" -- not a real port, itself a suspicious sign
     row["tld_in_path"] = 1 if tld != "none" and tld in path.lower() else 0
     row["tld_in_subdomain"] = 1 if tld != "none" and tld in subdomain.lower() else 0
     row["abnormal_subdomain"] = (

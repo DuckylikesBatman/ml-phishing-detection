@@ -53,6 +53,14 @@
   .bar-fill.legitimate { background: var(--good); }
   .caveats { font-size: 0.82rem; color: var(--muted); margin: 0 0 16px; padding-left: 18px; }
   .caveats li { margin-bottom: 4px; }
+  .pagerank-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px;
+    background: #10182a; margin-bottom: 4px;
+  }
+  .pagerank-label { font-size: 0.82rem; color: var(--muted); }
+  .pagerank-value { font-size: 1.2rem; font-weight: 700; color: var(--accent); }
+  .pagerank-note { font-size: 0.76rem; color: var(--muted); margin: 6px 0 16px; line-height: 1.4; }
   table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); font-weight: 600; }
@@ -114,6 +122,7 @@
     <button type="submit">Check</button>
   </form>
   {% if form.url.errors %}<div class="errorlist">{{ form.url.errors }}</div>{% endif %}
+  {% if error %}<div class="errorlist">{{ error }}</div>{% endif %}
 
   {% if result %}
   <div class="card">
@@ -125,6 +134,15 @@
     <div class="bar-track">
       <div class="bar-fill {{ result.verdict }}" style="width: {{ result.probability }}%;"></div>
     </div>
+
+    <div class="pagerank-row">
+      <span class="pagerank-label">Estimated Google PageRank (0&ndash;10)</span>
+      <span class="pagerank-value">{{ result.page_rank }}</span>
+    </div>
+    <p class="pagerank-note">
+      A separate regression model (R&sup2; 0.85 on held-out test data), not live Google data &mdash;
+      the real PageRank API was discontinued years ago. Doesn't affect the verdict above.
+    </p>
 
     <ul class="caveats">
       {% if not result.page_fetched %}
