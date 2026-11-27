@@ -23,6 +23,7 @@ data/raw/dataset_phishing.csv     the original dataset
 src/preprocess.py                 shared cleaning / feature / pipeline code, imported by every notebook
 src/live_features.py              live feature extraction for the Django app (see below)
 src/train_no_reputation_model.py  saves notebook 04 Section 11's ablation model as its own artifact
+src/train_no_reputation_regressor.py  same idea for the regression task (notebook 03) -- see "Django app" below
 notebooks/
   01_eda_and_visualization.ipynb  data quality, class balance, correlations, seaborn charts
   02_preprocessing.ipynb          sentinel cleanup, zero-variance drop, log features, scaler comparison, split
@@ -30,7 +31,8 @@ notebooks/
   04_classification_phishing.ipynb  phishing vs. legitimate classifier, 5-fold CV, test evaluation
 results/                          every chart (results/eda/) and comparison table the notebooks produce
 models/                           saved model bundles (joblib): phishing_model.joblib, page_rank_model.joblib,
-                                   phishing_model_no_reputation.joblib (used by the Django app)
+                                   phishing_model_no_reputation.joblib, page_rank_model_no_reputation.joblib
+                                   (the two "no_reputation" bundles are what the Django app actually uses)
 webapp/, detector/, manage.py     the Django app (week-13 milestone) -- see "Django app" below
 ```
 
@@ -135,6 +137,16 @@ robustness story from Section 11 — it's also the only option *available* live:
 and the Alexa web-traffic-rank API the original dataset used are both long discontinued, so a live
 version of the full model couldn't get real values for those three columns even if it wanted them.
 
+**The regression task (notebook 03) is also shown, not just the classification.** The page additionally
+displays an estimated Google PageRank (0–10) for the same URL, from a separate Random Forest Regressor.
+The originally-saved `models/page_rank_model.joblib` used `google_index` and `log_web_traffic` as inputs
+— unavailable live for the same reason as above — so it couldn't honestly run on live-extracted features
+either. Checked before wiring it in, not assumed: retraining without those two columns costs real but
+modest accuracy (test R² 0.89 → 0.85, RMSE 0.86 → 0.99 points on the 0–10 scale), trained once by
+`src/train_no_reputation_regressor.py` and saved to `models/page_rank_model_no_reputation.joblib`. It's
+a secondary, clearly-labeled estimate on the result page — it doesn't affect the phishing/legitimate
+verdict above it.
+
 **RDAP, not just WHOIS, for domain age.** WHOIS is a legacy text protocol ICANN has been phasing out
 since GDPR pushed registrars to redact or reformat it — `python-whois` sometimes gets back `None` or a
 malformed date because of this. RDAP is its structured, JSON-based successor; IANA publishes a free,
@@ -176,8 +188,16 @@ verified working end-to-end for both paths (e.g. `github.io` correctly falls thr
   real property of the live extractor, not a scale bug (two of those *were* found and fixed: see the
   git history for `ratio_intHyperlinks`/`ratio_extHyperlinks` and `domain_registration_length`).
 - The app makes a server-side HTTP request to whatever URL is pasted in, so `src/live_features.py`
-  guards against SSRF (refuses hostnames that resolve to private/loopback/link-local addresses, including
-  after redirects) and caps how much of the response body it reads (2 MB).
+  guards against SSRF: it refuses hostnames that resolve to private/loopback/link-local addresses, and
+  redirects are followed one hop at a time (not via `requests`' own `allow_redirects=True`) so each hop
+  is checked *before* it's requested — a public URL that 302s to an internal address is never fetched at
+  all, not just discarded after the fact. It also caps how much of the response body it reads (2 MB).
+- **Malformed input never reaches the model as a raw crash.** Two real inputs used to produce an
+  uncaught exception (and a raw Django 500) instead of a prediction: a non-numeric port
+  (`example.com:abc`) and an unterminated IPv6 literal (`http://[::1`). The first is now treated as a
+  suspicious-but-scoreable signal; the second — unparseable by `urlsplit` at all, so nothing downstream
+  is computable — raises a dedicated `InvalidURLError` that the view turns into a plain "couldn't parse
+  this URL" message, consistent with the page's claim that bad input is handled, not rejected with an error page.
 - **A non-2xx response (429 rate-limited, 403 blocked, 404, ...) is treated the same as a failed fetch.**
   Many sites — especially app routes like `/dashboard` rather than a marketing homepage — sit behind
   bot-detection (Vercel, Cloudflare, ...) that returns a short interstitial page instead of real content.
@@ -230,7 +250,8 @@ anywhere, purely from its *verified* reverse DNS. That distinction — verifying
 operates an address, rather than trusting any address with *some* PTR record — is the part worth keeping
 in mind if this gets revisited.
 
-Tests: `python3 manage.py test detector` (4 view-layer tests, mocked, no network calls) and
-`python3 -m unittest src.test_live_features` (18 unit tests for the pure feature-extraction logic —
-word stats, char-repeat, domain matching, the SSRF guard — the exact functions where this session's
-real bugs lived).
+Tests: `python3 manage.py test detector` (7 view-layer tests, mocked except one real end-to-end
+malformed-URL check, no network calls) and `python3 -m unittest src.test_live_features` (22 unit tests
+for the pure feature-extraction logic — word stats, char-repeat, domain matching, the SSRF guard
+including the redirect-chasing fix, and the malformed-URL handling — the exact functions where this
+project's real bugs lived).
