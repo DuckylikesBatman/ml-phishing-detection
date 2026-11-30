@@ -61,8 +61,7 @@ SENTINEL_COLS = ["domain_age", "domain_registration_length"]
 # Strongly right-skewed count / size features (checked with .skew() in notebook 01):
 # a few URLs have values hundreds of times the median. log1p keeps the ranking but
 # stops the biggest values from dominating distance-based models (KNN) and the
-# correlation / scaling comparisons, the same reasoning used for `city_pop` in the
-# earlier fraud-detection project.
+# correlation / scaling comparisons.
 LOG_FEATURES = [
     "length_url",
     "length_hostname",
@@ -78,8 +77,8 @@ LOG_FEATURES = [
 # domain (.com, .ru, .edu, ...). The dataset's own 87 columns only flag *suspicious*
 # TLDs (`suspecious_tld`) as a 0/1 flag; they never keep the actual TLD identity, even
 # though ".edu"/".gov" vs. ".link"/".app" turns out to be a strong, genuine signal
-# (see notebook 02). We extract it ourselves and encode it, the way the fraud-detection
-# project encoded `category` / `merchant`.
+# (see notebook 02). We extract it ourselves and encode it, using the same encoders
+# covered in class for a multi-valued category.
 TLD_COL = "tld"
 RARE_TLD_MIN_COUNT = 20  # used only for the one-hot comparison in notebook 02, Step 5
 
@@ -120,8 +119,7 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
 class FrequencyEncoder(BaseEstimator, TransformerMixin):
     """Count-frequency encoding for one categorical column: replaces each category
     with how often it appeared in the TRAINING fold. Unlike mean-encoding or Weight
-    of Evidence, it never looks at the target, so it carries no data-leakage risk
-    (the concern that made the fraud-detection project avoid those two for `merchant`).
+    of Evidence, it never looks at the target, so it carries no data-leakage risk.
     A category never seen during training (e.g. a rare TLD) maps to 0."""
 
     def fit(self, X, y=None):

@@ -42,8 +42,8 @@ repeat the same cleaning steps via `src/preprocess.py` for consistency.
 
 ## Key decisions and findings
 
-- **No row reduction needed.** Unlike a raw transactions log, this dataset is already a manageable
-  11,430 rows — the "reduce to fit on a laptop" step from the earlier fraud-detection project doesn't apply here.
+- **No row reduction needed.** This dataset is already a manageable 11,430 rows, small enough to load
+  and train on directly without sampling it down first.
 - **One real categorical column, extracted ourselves: the TLD.** The dataset's own 87 columns are
   already numeric, but none of them keep the URL's actual top-level domain (`.com`, `.ru`, `.edu`, ...)
   — only a 0/1 "unusual TLD" flag. We extracted it (343 unique values) and compared one-hot, ordinal,
@@ -56,11 +56,11 @@ repeat the same cleaning steps via `src/preprocess.py` for consistency.
   a `*_missing` flag, then median-imputed inside the model pipeline (fit on training folds only).
 - **Six zero-variance columns** (`nb_or`, `ratio_nullHyperlinks`, `ratio_intRedirection`, `ratio_intErrors`,
   `submit_email`, `sfh`) are dropped — every row has the same value, so they carry no information.
-- **Scaler comparison on our own data picked `StandardScaler`**, not `RobustScaler` — a different
-  answer than the earlier fraud project, because the heaviest skew here is already tamed by a `log1p`
-  transform on 8 count/length features before scaling is even compared (notebook 02, Step 9).
-- **The dataset is perfectly balanced (50/50)**, so plain accuracy is meaningful here, unlike a real-world
-  fraud stream — no class weighting or custom alert threshold is needed.
+- **Scaler comparison on our own data picked `StandardScaler`**, not `RobustScaler`, because the heaviest
+  skew here is already tamed by a `log1p` transform on 8 count/length features before scaling is even
+  compared (notebook 02, Step 9).
+- **The dataset is perfectly balanced (50/50)**, so plain accuracy is meaningful here — no class weighting
+  or custom alert threshold is needed.
 
 ## Results
 
